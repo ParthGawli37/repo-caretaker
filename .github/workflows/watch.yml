@@ -4,7 +4,7 @@ name: Urd
 
 on:
   schedule:
-    - cron: "3-59/10 * * * *" # about every 10 minutes: projects that changed, and once a week all of them
+    - cron: "7,17,27,37,47,57 * * * *" # about every 10 minutes: projects that changed, and once a week all of them
   workflow_dispatch:
     inputs:
       everything:
