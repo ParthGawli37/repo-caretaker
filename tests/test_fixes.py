@@ -174,7 +174,34 @@ def test_installs_the_libraries_that_the_tests_need(tmp_path):
 
 def test_project_code_cannot_see_keys(monkeypatch, tmp_path):
     monkeypatch.setenv("GROQ_API_KEY", "hidden")
-    assert prove.run('test -z "$GROQ_API_KEY" && test -n "$PATH"', tmp_path)
+    assert prove.run('test -z "$GROQ_API_KEY" && test -n "$PATH"', tmp_path)[0]
+
+
+def test_a_failed_fix_goes_back_to_the_ai_once(two_keys):
+    asked = []
+
+    def answer(request):
+        question = json.loads(request.content)["messages"][1]["content"]
+        asked.append(question)
+        test = (
+            GOOD_TEST if "With your change the tests fail" in question else GOOD_TEST.replace("== 0", "== 5")
+        )
+        found = {"title": "No prices", "why": "It crashes.", "edits": [EDIT], "test": test}
+        return says(json.dumps({"problems": [found]}))(request)
+
+    ai = AI(service({"api.groq.com": answer}, []))
+    result = work.improve(SAMPLE, [], ["prices.py"], ai)
+    assert len(result.proven) == 1 and len(result.dropped) == 1
+    assert len(asked) == 2 and "assert 0 == 5" in asked[1]
+
+
+def test_waits_for_a_service_that_is_full_for_a_moment(two_keys, monkeypatch):
+    waits = []
+    monkeypatch.setattr("caretaker.ai.time.sleep", waits.append)
+    replies = iter([lambda _: httpx.Response(429, headers={"retry-after": "7"}), says("{}")])
+    ai = AI(service({"api.groq.com": lambda request: next(replies)(request)}, []))
+    ai.ask("i", "q")
+    assert waits == [8] and ai.used.startswith("Groq")
 
 
 class FakePulls(FakeGitHub):

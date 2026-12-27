@@ -20,7 +20,7 @@ flaws are found in old libraries. Everything it finds goes on a private status p
 2. **Code:** a free AI model reads the changed files, names real bugs and security holes, and writes a small change
    and a new test for each. It tries Groq first, then OpenRouter, then NVIDIA. It reads at most 10 files of a project per check.
 3. **Proof:** the new test must fail on the old code and pass on the new code, and all other tests must still pass.
-   A fix without that proof is thrown away. New tests are written for Python projects only, for now.
+   A fix that fails goes back to the AI once, with the test output. A fix without proof is thrown away. New tests are written for Python projects only, for now.
 4. **Pull request:** it says what was wrong, what changed and what was tested. At most 3 are open per project.
 
 It never merges and never changes `main`. Only the projects under `fix` in `settings.toml` get fixes.

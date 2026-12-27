@@ -57,8 +57,18 @@ def improve(folder: Path, findings: list[Finding], names: list[str], ai: AI | No
         while fix:
             good, reason = prove.prove(folder, fix)
             (outcome.proven if good else outcome.dropped).append((fix, reason))
-            fix = None if good else fix.other
+            fix = None if good else next_try(folder, fix, ai, outcome)
     return outcome
+
+
+def next_try(folder: Path, fix: Fix, ai: AI | None, outcome: Outcome) -> Fix | None:
+    if fix.other or not (ai and fix.failure and fix.question):
+        return fix.other
+    try:
+        return fixes.second_try(folder, fix, ai)
+    except NoModel:
+        outcome.ai_unavailable = True
+        return None
 
 
 def plain(text: str) -> str:

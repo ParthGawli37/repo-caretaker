@@ -73,7 +73,8 @@ def tool(folder: Path) -> Tool | None:
     return None
 
 
-def run(command: str, folder: Path) -> bool:
+def run(command: str, folder: Path) -> tuple[bool, str]:
+    """Return whether the command worked, and the end of what it printed."""
     environment = {"PATH": os.environ["PATH"], "HOME": str(folder.parent), "LANG": "C.UTF-8", "CI": "true"}
     for name in ("JAVA_HOME", "HTTPS_PROXY", "SSL_CERT_FILE", "PIP_CERT", "JAVA_TOOL_OPTIONS"):
         if name in os.environ:
@@ -100,42 +101,44 @@ def run(command: str, folder: Path) -> bool:
             full,
             cwd="/" if user else folder,
             env=environment,
-            capture_output=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
             timeout=TIMEOUT,
             stdin=subprocess.DEVNULL,
         )
-        return done.returncode == 0
+        return done.returncode == 0, done.stdout.decode(errors="replace")[-2000:]
     except subprocess.TimeoutExpired:
-        return False
+        return False, "It took too long."
     finally:
         if user:  # nothing the project started may stay behind
             subprocess.run(["sudo", "-n", "pkill", "-KILL", "-u", user], capture_output=True)  # noqa: S603, S607
 
 
-def attempt(project: Path, files: dict[str, str], commands: list[str]) -> list[bool]:
-    """Run commands in a fresh copy of the project with some files replaced."""
+def attempt(project: Path, files: dict[str, str], commands: list[str]) -> tuple[list[bool], str]:
+    """Run commands in a fresh copy of the project with some files replaced, until one fails."""
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temporary:
         folder = Path(temporary) / "project"
         shutil.copytree(project, folder, symlinks=True, ignore=shutil.ignore_patterns(".git"))
         for name, text in files.items():
             path = inside(folder, name)
             if not path:  # a link that leads out of the project
-                return [False] * len(commands)
+                return [False] * len(commands), ""
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(text)
         if user := os.environ.get("SANDBOX_USER"):
             subprocess.run(["sudo", "-n", "chown", "-R", user, temporary], check=True)  # noqa: S603, S607
-        results = []
+        results, output = [], ""
         try:
             for command in commands:
-                results.append(run(command, folder) if command else True)
-                if not results[-1]:
+                worked, output = run(command, folder) if command else (True, "")
+                results.append(worked)
+                if not worked:
                     break
         finally:
             if user:
                 me = str(os.getuid())
                 subprocess.run(["sudo", "-n", "chown", "-R", me, temporary], check=True)  # noqa: S603, S607
-        return results + [False] * (len(commands) - len(results))
+        return results + [False] * (len(commands) - len(results)), output
 
 
 def prove(project: Path, fix: Fix) -> tuple[bool, str]:
@@ -147,24 +150,27 @@ def prove(project: Path, fix: Fix) -> tuple[bool, str]:
     if fix.test and kit.test:
         name, text = fix.test
         one = f"{kit.test} {name}"
-        ready, old = attempt(project, {name: text}, [kit.prepare, one])
+        (ready, old), _ = attempt(project, {name: text}, [kit.prepare, one])
         if not ready:
             return False, "the project could not be set up"
         if old:
+            fix.failure = "Your new test also passes on the old code."
             return False, "its test also passes on the old code, so the problem is not proven"
-        if all(attempt(project, fix.files | {name: text}, [kit.prepare, one, kit.test])):
+        results, output = attempt(project, fix.files | {name: text}, [kit.prepare, one, kit.test])
+        if all(results):
             return (
                 True,
                 "A new test fails on the old code and passes on the new code. All other tests pass too.",
             )
+        fix.failure = f"With your change the tests fail:\n{output}"
         return False, "the tests fail after the change"
 
     if fix.kind == "code":
         return False, "there is no test that proves the problem"
 
     command = kit.test or kit.build
-    before = all(attempt(project, {}, [kit.prepare, command]))
-    after = all(attempt(project, fix.files, [kit.prepare, command]))
+    before = all(attempt(project, {}, [kit.prepare, command])[0])
+    after = all(attempt(project, fix.files, [kit.prepare, command])[0])
     if not after:
         return False, "it breaks the project" if before else "the project already fails without the change"
     if kit.test:

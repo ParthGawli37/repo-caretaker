@@ -24,6 +24,8 @@ def main(source: str, output: str) -> int:
         shutil.copytree(source, folder, ignore=skip)
         findings, unfinished = scanners.scan(folder)
         print(f"Scanners: {len(findings)} problems found")
+        for f in findings:
+            print(f"  {f.where}: {f.title}. {f.advice}"[:200])
         if unfinished:
             print(f"Could not finish: {', '.join(unfinished)}")
         ai = AI()
@@ -33,7 +35,7 @@ def main(source: str, output: str) -> int:
         if not ai.services or outcome.ai_unavailable:
             print("No AI model answered, so the code review is missing or not complete")
         for number, (fix, proof) in enumerate(outcome.proven, 1):
-            print(f"\nFIX {number}: {fix.title}\n  {fix.why}\n  {proof}")
+            print(f"\nFIX {number}: {fix.title}\n  {fix.why}\n  {proof}\n  {fix.found_by}")
             text = [f"# {fix.title}", "", work.description(fix, proof), "", "```diff"]
             new = fix.files | ({fix.test[0]: fix.test[1]} if fix.test else {})
             for name, after in new.items():

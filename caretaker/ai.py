@@ -2,6 +2,7 @@
 
 import json
 import os
+import time
 
 import httpx
 
@@ -30,6 +31,8 @@ SERVICES = [
 
 # In tokens, thinking included. A model can think in circles, and Groq counts this in its limit per minute.
 LONGEST_ANSWER = 4000
+LONGEST_WAIT = 65  # seconds
+MOST_WAITS = 3
 
 
 class NoModel(Exception):
@@ -49,7 +52,12 @@ class AI:
 
     def request(self, service: dict, method: str, path: str, **kwargs) -> dict:
         headers = {"Authorization": f"Bearer {service['token']}"}
-        response = self.client.request(method, service["url"] + path, headers=headers, **kwargs)
+        for _ in range(MOST_WAITS):
+            response = self.client.request(method, service["url"] + path, headers=headers, **kwargs)
+            wait = response.headers.get("retry-after", "")
+            if response.status_code != 429 or not wait.isdigit() or int(wait) > LONGEST_WAIT:
+                break  # a full minute is soon over, a full day is not
+            time.sleep(int(wait) + 1)
         response.raise_for_status()
         return response.json()
 

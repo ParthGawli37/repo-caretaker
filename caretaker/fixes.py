@@ -40,6 +40,8 @@ class Fix:
     test: tuple[str, str] | None = None  # path and text of a new test
     found_by: str = ""
     other: "Fix | None" = None  # tried if this one breaks the project
+    question: str = ""  # what the AI was asked
+    failure: str = ""  # why the proof failed, for the second try
 
 
 def inside(folder: Path, name: str) -> Path | None:
@@ -156,9 +158,27 @@ def code_fixes(folder: Path, names: list[str], findings: list[Finding], ai: AI, 
             question += f"\nAn existing test, to show how this project tests:\n<file>\n{example}\n</file>"
         for number, problem in enumerate(ai.ask(INSTRUCTIONS, question).get("problems") or []):
             if fix := read_problem(problem, name, text, test_path(name, number)):
-                fix.found_by = f"AI review ({ai.used})"
+                fix.found_by, fix.question = f"AI review ({ai.used})", question
                 fixes.append(fix)
     return fixes
+
+
+def second_try(folder: Path, fix: Fix, ai: AI) -> Fix | None:
+    """Show the model why its fix failed and let it correct the change or the test."""
+    [(name, new)] = fix.files.items()
+    question = (
+        f"{fix.question}\n\nYou reported this problem before: {fix.title}. {fix.why}\n"
+        f"The file after your change:\n<file>\n{new}\n</file>\nYour test:\n<file>\n{fix.test[1]}\n</file>\n"
+        f"{fix.failure}\n\nAnswer again for this one problem only, with edits for the original "
+        'file and a correct test. If it is not a real problem, answer {"problems": []}.'
+    )
+    problems = ai.ask(INSTRUCTIONS, question).get("problems")
+    if not isinstance(problems, list) or not problems:
+        return None
+    again = read_problem(problems[0], name, (folder / name).read_text(errors="replace"), fix.test[0])
+    if again:
+        again.found_by = f"AI review ({ai.used})"
+    return again
 
 
 def scanner_hit(finding: Finding, name: str) -> bool:
