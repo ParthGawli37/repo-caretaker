@@ -2,8 +2,7 @@ name: Watch
 
 on:
   schedule:
-    - cron: "3-59/10 * * * *" # about every 10 minutes: projects that changed
-    - cron: "17 2 * * 1" # Mondays: every project, because new flaws are found in old libraries
+    - cron: "3-59/10 * * * *" # about every 10 minutes: projects that changed, and once a week all of them
   workflow_dispatch:
     inputs:
       everything:
@@ -18,7 +17,7 @@ permissions:
 concurrency: watch
 
 env:
-  ALL: ${{ (inputs.everything || github.event.schedule == '17 2 * * 1') && '--all' || '' }}
+  ALL: ${{ inputs.everything && '--all' || '' }}
 
 # Three jobs, so each Norn gets only the keys it needs. What they share goes through the private reports repository,
 # never through this public one. The outputs hold only counts.

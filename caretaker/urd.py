@@ -2,7 +2,7 @@
 
 import subprocess
 import tempfile
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from caretaker import checks, report, scanners
@@ -10,6 +10,7 @@ from caretaker.github import GitHub, clone
 from caretaker.well import Well
 
 MAX_TRIES = 3
+WEEK = timedelta(days=7)
 
 
 def watched(repositories: list[dict], settings: dict) -> list[dict]:
@@ -67,6 +68,9 @@ def check(repository: dict, github: GitHub, known: dict | None, settings: dict) 
 
 def work(github: GitHub, well: Well, everything: bool, only_look: bool) -> None:
     repositories = watched(github.my_repositories(), well.settings)
+    # New flaws are found in old libraries. The date is kept here, because GitHub's timer can skip a run.
+    last = well.state.get("all_checked", "")
+    everything = everything or last < (datetime.now(UTC) - WEEK).isoformat()
     todo = [r for r in repositories if needs_check(r, well.projects, everything)]
     # Asked every time, because tests can fail long after a push.
     tests = {str(r["id"]): github.latest_run(r["full_name"], r["default_branch"]) for r in repositories}
@@ -102,6 +106,8 @@ def work(github: GitHub, well: Well, everything: bool, only_look: bool) -> None:
         well.projects[key]["tests"] = tests[key]
         well.save()  # after each project, so a run that is cut off loses little
         print(f"Checked {number} of {len(todo)}")
+    if everything:
+        well.state["all_checked"] = datetime.now(UTC).isoformat()
     if todo:
         well.did("urd", f"checked {report.count(len(todo), 'project')}")
     well.finish()

@@ -17,8 +17,8 @@ It checks each project for:
   links, unused, copied or very long code ([Ruff](https://github.com/astral-sh/ruff),
   [Lizard](https://github.com/terryyin/lizard))
 
-About every 10 minutes it looks for new commits and new projects. Every Monday it checks everything again, because new
-flaws are found in old libraries. Everything it finds goes to a private repository.
+About every 10 minutes it looks for new commits and new projects. Once a week it checks everything again, because
+new flaws are found in old libraries. Everything it finds goes to a private repository.
 
 ## The report
 

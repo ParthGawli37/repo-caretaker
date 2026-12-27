@@ -3,7 +3,7 @@ import json
 import os
 import shutil
 import subprocess
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import httpx
@@ -360,3 +360,15 @@ def test_older_entries_move_to_the_file_of_their_month(start):
     fake.files["state.json"] = json.dumps(state)  # as if the run was cut off before it saved
     start(fake, "urd")
     assert fake.files["history/2026-11.md"].count("old news") == 1
+
+
+def test_checks_everything_again_after_a_week(start):
+    fake = FakeGitHub([repository(1, "alpha")])
+    start(fake, "urd")
+    assert "0 to check" in start(fake, "urd")[1]
+    state = json.loads(fake.files["state.json"])
+    state["all_checked"] = (datetime.now(UTC) - timedelta(days=8)).isoformat()
+    fake.files["state.json"] = json.dumps(state)
+    assert "1 to check" in start(fake, "look")[1]
+    assert "1 to check" in start(fake, "urd")[1]
+    assert "0 to check" in start(fake, "urd")[1]
