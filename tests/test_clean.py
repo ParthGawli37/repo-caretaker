@@ -28,10 +28,13 @@ def project(tmp_path):
     git(folder, "init", "-q", "-b", "main")
     (folder / "old.txt").write_text(f"call {PHONE}\n")
     (folder / "old.db").write_text("x")
+    (folder / "target").mkdir()
+    (folder / "target/crash.dump").write_text("x")
     git(folder, "add", "-A")
     git(folder, "commit", "-qm", "First")
     (folder / "old.txt").write_text("call me\n")
     (folder / "old.db").unlink()
+    (folder / "target/crash.dump").unlink()
     (folder / "main.py").write_text(
         f'OWNER = "{PHONE}"\r\nMAIL = "{MAIL}"\nLINK = "https://a.org/9812073465"\n'
     )

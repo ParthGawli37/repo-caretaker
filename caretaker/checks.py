@@ -200,7 +200,7 @@ def old_private_data(folder: Path) -> list[Finding]:
             private = ".example." not in name and any(
                 p.search(name) and title != LOGIN for p, _, title in PERSONAL
             )
-            if private and name not in now:
+            if private and name not in now and not BUILT.intersection(Path(name).parts):
                 places["file"].add(name)
         elif line.startswith("+") and not line.startswith("+++") and not is_test(name):
             if not NOT_READ.search(name) and not BUILT.intersection(Path(name).parts):
