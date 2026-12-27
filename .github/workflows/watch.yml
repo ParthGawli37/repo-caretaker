@@ -1,0 +1,59 @@
+name: Watch
+
+on:
+  schedule:
+    - cron: "3-59/10 * * * *" # about every 10 minutes: projects that changed
+    - cron: "17 2 * * 1" # Mondays: every project, because new flaws are found in old libraries
+  workflow_dispatch:
+    inputs:
+      everything:
+        description: Check every project, not only the changed ones
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+# One run at a time, so two runs never write the status page together.
+concurrency: watch
+
+env:
+  ALL: ${{ (inputs.everything || github.event.schedule == '17 2 * * 1') && '--all' || '' }}
+
+jobs:
+  watch:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - name: Is the token there?
+        id: setup
+        env:
+          CARETAKER_TOKEN: ${{ secrets.CARETAKER_TOKEN }}
+        run: |
+          if [ -n "$CARETAKER_TOKEN" ]; then echo "ready=yes" >> "$GITHUB_OUTPUT"
+          else echo "::notice::Add the CARETAKER_TOKEN secret first. The README shows how."; fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.setup.outputs.ready
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        if: steps.setup.outputs.ready
+      - name: Look for changes
+        id: changed
+        if: steps.setup.outputs.ready
+        env:
+          CARETAKER_TOKEN: ${{ secrets.CARETAKER_TOKEN }}
+        run: uv run --locked --no-dev python -m caretaker changed $ALL
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: steps.changed.outputs.count > 0
+        with:
+          path: ~/scanners
+          key: scanners-${{ hashFiles('install-scanners.sh') }}
+      - name: Install the scanners
+        if: steps.changed.outputs.count > 0
+        run: ./install-scanners.sh
+      - name: Scan and update the status page
+        if: steps.changed.outputs.count > 0
+        env:
+          CARETAKER_TOKEN: ${{ secrets.CARETAKER_TOKEN }}
+        run: uv run --locked --no-dev python -m caretaker scan $ALL

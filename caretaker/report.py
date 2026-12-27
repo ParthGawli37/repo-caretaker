@@ -1,0 +1,60 @@
+"""Turns the saved state into the status page."""
+
+from datetime import datetime, timedelta
+
+NAMES = {"library": "Library", "key": "Leaked key", "code": "Risky code"}
+ORDER = {"high": 0, "medium": 1, "low": 2}
+
+
+def status(project: dict) -> str:
+    if project["tests"] == "failure":
+        return "❌ Tests fail"
+    if any(f["severity"] == "high" for f in project["findings"]):
+        return "⚠️ Needs you"
+    if project["unfinished"]:
+        return "❔ Not fully checked"
+    return "✅ OK"
+
+
+def cell(text: str) -> str:
+    return text.replace("|", "\\|").replace("<", "&lt;").replace("@", "@\u200b")
+
+
+def details(project: dict) -> str:
+    lines = [f"## {project['name']}", ""]
+    if project["unfinished"]:
+        lines += [
+            f"Could not finish checking: {', '.join(project['unfinished'])}. It tries again by itself.",
+            "",
+        ]
+    if project["findings"]:
+        lines += ["| Level | Type | Where | Problem | What to do |", "| --- | --- | --- | --- | --- |"]
+        for f in sorted(project["findings"], key=lambda f: (ORDER[f["severity"]], f["kind"], f["where"])):
+            row = (f["severity"].capitalize(), NAMES[f["kind"]], f["where"], f["title"], f["advice"])
+            lines.append(f"| {' | '.join(cell(part) for part in row)} |")
+        lines.append("")
+    return "\n".join(lines)
+
+
+def page(state: dict, now: datetime, token_expires: datetime | None) -> str:
+    projects = sorted(state["projects"].values(), key=lambda p: p["name"].lower())
+    lines = ["# Project status", ""]
+    if token_expires and token_expires - now < timedelta(days=14):
+        lines += [
+            f"> ⚠️ The caretaker's GitHub token ends on {token_expires:%d %B %Y}. Make a new one before then.",
+            "",
+        ]
+    lines += [
+        f"{len(projects)} projects. Last change on this page: {now:%d %B %Y, %H:%M} UTC.",
+        "",
+        "| Project | Status | High | Medium | Low | Tests on GitHub |",
+        "| --- | --- | --- | --- | --- | --- |",
+    ]
+    results = {"success": "Pass", "failure": "Fail", None: "None"}
+    for p in projects:
+        count = [sum(f["severity"] == s for f in p["findings"]) for s in ORDER]
+        tests = results.get(p["tests"], "Did not finish")
+        lines.append(f"| {p['name']} | {status(p)} | {count[0]} | {count[1]} | {count[2]} | {tests} |")
+    lines.append("")
+    lines += [details(p) for p in projects if p["findings"] or p["unfinished"]]
+    return "\n".join(lines).rstrip() + "\n"

@@ -1,0 +1,5 @@
+# Projects to leave out, by name. Forks and archived projects are always left out.
+ignore = []
+
+# The private repository that holds the status page. Findings are written only there.
+reports = "caretaker-reports"

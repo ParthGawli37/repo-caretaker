@@ -1,0 +1,27 @@
+name: Stay awake
+
+# GitHub pauses the timers of a public project after 60 days without a commit. This makes a small one in time.
+on:
+  schedule:
+    - cron: "41 3 * * 0"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  stay-awake:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Commit if the last one is older than 30 days
+        run: |
+          last=$(git log -1 --format=%ct)
+          if [ $(( $(date +%s) - last )) -lt $(( 30 * 86400 )) ]; then echo "Not needed yet"; exit 0; fi
+          date -u +%F > .last-active
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add .last-active
+          git commit -m "Stay awake"
+          git push

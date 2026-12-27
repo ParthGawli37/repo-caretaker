@@ -1,0 +1,238 @@
+import base64
+import json
+import os
+import shutil
+import subprocess
+from datetime import UTC, datetime
+from pathlib import Path
+
+import httpx
+import pytest
+
+from caretaker import __main__ as app
+from caretaker import report, scanners
+from caretaker.github import GitHub
+
+NOW = datetime(2026, 12, 27, 9, tzinfo=UTC)
+
+
+def repository(number, name, **changes):
+    return {
+        "id": number,
+        "name": name,
+        "full_name": f"me/{name}",
+        "clone_url": f"https://github.com/me/{name}.git",
+        "default_branch": "main",
+        "pushed_at": "2026-12-27T08:00:00Z",
+        "fork": False,
+        "archived": False,
+        "size": 5,
+        **changes,
+    }
+
+
+class FakeGitHub:
+    """Keeps files in memory and answers like GitHub."""
+
+    def __init__(self, repositories, private=True):
+        self.repositories, self.private, self.files, self.runs = repositories, private, {}, {}
+        self.headers = {}
+
+    def __call__(self, request):
+        path = request.url.path
+        if path == "/user/repos":
+            page = int(request.url.params["page"])
+            return self.answer(self.repositories[(page - 1) * 100 : page * 100])
+        if path.endswith("/actions/runs"):
+            ended = self.runs.get(path.split("/")[3])
+            return self.answer({"workflow_runs": [{"conclusion": ended}] if ended else []})
+        if "/contents/" in path:
+            name = path.split("/contents/")[1]
+            if request.method == "PUT":
+                self.files[name] = base64.b64decode(json.loads(request.content)["content"]).decode()
+                return self.answer({})
+            if name not in self.files:
+                return httpx.Response(404)
+            text = base64.b64encode(self.files[name].encode()).decode()
+            return self.answer({"content": text, "encoding": "base64", "sha": "1"})
+        return self.answer({"private": self.private})
+
+    def answer(self, body):
+        return httpx.Response(200, json=body, headers=self.headers)
+
+
+@pytest.fixture
+def start(monkeypatch, capsys):
+    monkeypatch.setenv("GITHUB_REPOSITORY_OWNER", "me")
+    monkeypatch.delenv("GITHUB_OUTPUT", raising=False)
+
+    def start(fake, *arguments, found=(), unfinished=()):
+        monkeypatch.setenv("CARETAKER_TOKEN", "secret-token")
+        monkeypatch.setattr(app, "GitHub", lambda token: GitHub(token, httpx.MockTransport(fake)))
+        monkeypatch.setattr(app, "clone", lambda *_: None)
+        monkeypatch.setattr(scanners, "scan", lambda _: (list(found), list(unfinished)))
+        code = app.main(list(arguments))
+        return code, capsys.readouterr().out
+
+    return start
+
+
+FLAW = scanners.Finding("library", "high", "pom.xml", "log4j 2.0 has a known flaw", "Fixed in 2.17.1")
+
+
+def test_checks_new_projects_once_and_again_after_a_push(start):
+    fake = FakeGitHub([repository(1, "alpha")])
+    assert "1 to check" in start(fake, "scan", found=[FLAW])[1]
+    assert "| alpha | ⚠️ Needs you | 1 | 0 | 0 | None |" in fake.files["README.md"]
+    assert "0 to check" in start(fake, "scan")[1]
+
+    fake.repositories = [repository(1, "alpha", pushed_at="2026-12-27T09:00:00Z"), repository(2, "beta")]
+    assert "2 to check" in start(fake, "scan")[1]
+    assert "| alpha | ✅ OK |" in fake.files["README.md"]
+    assert "| beta | ✅ OK |" in fake.files["README.md"]
+
+
+def test_leaves_out_forks_archived_empty_and_its_own_reports(start):
+    fake = FakeGitHub(
+        [
+            repository(1, "a-fork", fork=True),
+            repository(2, "old", archived=True),
+            repository(3, "empty", size=0),
+            repository(4, "caretaker-reports"),
+        ]
+    )
+    assert "1 projects, 0 to check" in start(fake, "scan")[1]
+
+
+def test_forgets_a_deleted_project(start):
+    fake = FakeGitHub([repository(1, "alpha")])
+    start(fake, "scan")
+    fake.repositories = []
+    start(fake, "scan")
+    assert "alpha" not in fake.files["README.md"]
+
+
+def test_notices_tests_that_fail_without_a_push(start, tmp_path, monkeypatch):
+    fake = FakeGitHub([repository(1, "alpha")])
+    start(fake, "scan")
+    fake.runs["alpha"] = "failure"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(tmp_path / "out"))
+    start(fake, "changed")
+    assert (tmp_path / "out").read_text() == "count=1\n"
+    start(fake, "scan")
+    assert "| alpha | ❌ Tests fail |" in fake.files["README.md"]
+
+
+def test_an_unfinished_scan_is_never_shown_as_ok_and_is_tried_three_times(start):
+    fake = FakeGitHub([repository(1, "alpha")])
+    for _ in range(3):
+        assert "1 to check" in start(fake, "scan", unfinished=["libraries"])[1]
+        assert "❔ Not fully checked" in fake.files["README.md"]
+    assert "0 to check" in start(fake, "scan", unfinished=["libraries"])[1]
+
+
+def test_the_public_log_names_no_project_and_shows_no_finding(start):
+    fake = FakeGitHub([repository(1, "hidden-name")])
+    log = start(fake, "scan", found=[FLAW])[1]
+    assert "hidden-name" not in log and "log4j" not in log and "secret-token" not in log
+
+
+def test_refuses_to_write_findings_in_a_public_repository(start):
+    fake = FakeGitHub([repository(1, "alpha")], private=False)
+    code, log = start(fake, "scan", found=[FLAW])
+    assert code == 1 and "public" in log and not fake.files
+
+
+def test_warns_two_weeks_before_the_token_ends(start):
+    fake = FakeGitHub([])
+    fake.headers = {"github-authentication-token-expiration": "2027-01-05 08:00:00 UTC"}
+    github = GitHub("t", httpx.MockTransport(fake))
+    github.my_repositories()
+    assert "ends on 05 January 2027" in report.page({"projects": {}}, NOW, github.token_expires)
+    later = datetime(2027, 3, 1, tzinfo=UTC)
+    assert "token" not in report.page({"projects": {}}, NOW, later)
+
+
+def test_reads_library_flaws(tmp_path):
+    flaw = {
+        "id": "GHSA-1",
+        "affected": [
+            {
+                "package": {"name": "pillow"},
+                "ranges": [{"type": "ECOSYSTEM", "events": [{"introduced": "0"}, {"fixed": "13.1.0"}]}],
+            }
+        ],
+    }
+    package = {
+        "package": {"name": "pillow", "version": "13.0.0"},
+        "groups": [{"ids": ["GHSA-1"], "max_severity": "5.7"}],
+        "vulnerabilities": [flaw],
+    }
+    results = {"results": [{"source": {"path": str(tmp_path / "uv.lock")}, "packages": [package]}]}
+    [found] = scanners.read_libraries(results, tmp_path)
+    assert (found.severity, found.where, found.advice) == ("medium", "uv.lock", "Fixed in 13.1.0")
+    flaw["affected"] = []
+    assert scanners.read_libraries(results, tmp_path)[0].advice == "No fixed version is out yet"
+
+
+def test_reads_risky_code_and_skips_unsure_results(tmp_path):
+    def result(confidence):
+        return {
+            "check_id": "python.lang.eval-detected",
+            "path": str(tmp_path / "app.py"),
+            "start": {"line": 3},
+            "extra": {
+                "message": "Do not\n use eval",
+                "severity": "ERROR",
+                "metadata": {"confidence": confidence},
+            },
+        }
+
+    [found] = scanners.read_code({"results": [result("HIGH"), result("LOW")]}, tmp_path)
+    assert (found.severity, found.where, found.title) == ("high", "app.py:3", "eval detected")
+
+
+def test_a_scanner_that_breaks_is_reported(tmp_path, monkeypatch):
+    monkeypatch.setenv("PATH", str(tmp_path))
+    assert scanners.scan(tmp_path) == ([], ["libraries", "keys", "code"])
+
+
+@pytest.mark.skipif(not shutil.which("gitleaks"), reason="gitleaks is not installed")
+def test_finds_a_key_in_the_code_and_in_old_commits_without_showing_it(tmp_path):
+    def git(*arguments):
+        who = ["-c", "user.name=t", "-c", "user.email=t@example.com"]
+        subprocess.run(["git", *who, *arguments], cwd=tmp_path, check=True, capture_output=True)
+
+    # Put together here, so that this file does not look like a leaked key itself.
+    key = "ghp_" + "aB3dE5fG7hJ9kL1mN3pQ5rS7tU9vW1xY3zA5"
+    git("init", "-q")
+    Path(tmp_path, "tests").mkdir()
+    for name in ("old.py", "new.py", "tests/test_login.py"):
+        Path(tmp_path, name).write_text(f'token = "{key}"\n')
+    git("add", "-A")
+    git("commit", "-qm", "one")
+    Path(tmp_path, "old.py").write_text("token = None\n")
+    git("commit", "-qam", "two")
+
+    found = scanners.keys(tmp_path)
+    assert [(f.severity, f.where) for f in found] == [
+        ("high", "new.py:1"),
+        ("low", "tests/test_login.py:1"),
+        ("medium", "old.py"),
+    ]
+    assert key not in repr(found)
+
+
+@pytest.mark.skipif(not os.environ.get("REAL_SCANNERS"), reason="needs the scanners and the internet")
+def test_the_real_scanners_find_planted_problems(tmp_path):
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    Path(tmp_path, "requirements.txt").write_text("pyyaml==5.3\n")
+    Path(tmp_path, "app.py").write_text(
+        "import subprocess\nimport sys\n\nsubprocess.run('ls ' + sys.argv[1], shell=True)\n"
+    )
+    found, unfinished = scanners.scan(tmp_path)
+    assert unfinished == []
+    assert any(
+        f.kind == "library" and "pyyaml 5.3" in f.title.lower() and "Fixed in" in f.advice for f in found
+    )
+    assert any(f.kind == "code" and f.where.startswith("app.py:") for f in found)
