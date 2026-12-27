@@ -19,6 +19,13 @@ TIMEOUT = 900
 
 
 @dataclass(frozen=True)
+class Proof:
+    good: bool  # the fix may be sent
+    reason: str  # what was checked, in plain words
+    full: bool = False  # the project has tests, and they pass before and after
+
+
+@dataclass(frozen=True)
 class Tool:
     name: str
     prepare: str
@@ -56,7 +63,7 @@ def uv_project(folder: Path, place: str, tested: bool) -> Tool:
     uv = "../venv/bin/uv"
     prepare = f"python3 -m venv ../venv && ../venv/bin/pip install -q uv && {uv} sync -q --locked{chosen}"
     test = f"{uv} run --no-sync python -m pytest -q" if tested else ""
-    return Tool("pytest", prepare, test, f"{uv} run --no-sync python -m compileall -q .", place)
+    return Tool("pytest", prepare, test, f"{uv} run --no-sync python -m compileall -q -x [.]venv .", place)
 
 
 def tool(folder: Path) -> Tool | None:
@@ -96,6 +103,9 @@ def run(command: str, folder: Path, keep: int | None = 2000) -> tuple[bool, str]
     full = ["bash", "-c", command]
     user = os.environ.get("SANDBOX_USER")
     if user:
+        # That user can't open these folders, so a missing program there would look like a forbidden one.
+        folders = environment["PATH"].split(":")
+        environment["PATH"] = ":".join(p for p in folders if not p.startswith(("/home/", "/root/")))
         settings = [f"{key}={value}" for key, value in environment.items()]
         # Only that user may open the folder, so the command goes there itself.
         full = [
@@ -157,46 +167,60 @@ def attempt(
         return results + [False] * (len(commands) - len(results)), output
 
 
-def prove(project: Path, fix: Fix) -> tuple[bool, str]:
-    """Return whether a fix may be sent, and what was checked, in plain words."""
+def prove(project: Path, fix: Fix) -> Proof:
     kit = tool(project)
     if not kit:
-        return False, "I don't know how to run this kind of project"
-
-    if fix.test and kit.test:
-        name, text = fix.test
-        one = f"{kit.test} {name}"
-        (ready, old), _ = attempt(project, {name: text}, [kit.prepare, one])
-        if not ready:
-            return False, "the project could not be set up"
-        if old:
-            fix.failure = "Your new test also passes on the old code."
-            return False, "its test also passes on the old code, so the problem is not proven"
-        results, output = attempt(project, fix.files | {name: text}, [kit.prepare, one, kit.test])
-        if all(results):
-            return (
-                True,
-                "A new test fails on the old code and passes on the new code. All other tests pass too.",
-            )
-        fix.failure = f"With your change the tests fail:\n{output}"
-        return False, "the tests fail after the change"
-
+        return Proof(False, "I don't know how to run this kind of project")
     if fix.kind == "code":
-        return False, "there is no test that proves the problem"
+        return prove_code(project, fix, kit)
+    return prove_library(project, fix, kit)
 
+
+def prove_code(project: Path, fix: Fix, kit: Tool) -> Proof:
+    if not (fix.test and kit.test):
+        return Proof(False, "there is no test that proves the problem")
+    name, text = fix.test
+    one = f"{kit.test} {name}"
+    (ready, old), _ = attempt(project, {name: text}, [kit.prepare, one])
+    if not ready:
+        return Proof(False, "the project could not be set up")
+    if old:
+        fix.failure = "Your new test also passes on the old code."
+        return Proof(False, "its test also passes on the old code, so the problem is not proven")
+    results, output = attempt(project, fix.files | {name: text}, [kit.prepare, one, kit.test])
+    if all(results):
+        # The other tests pass now, and the fix changed none of them. So they are good on both sides if they
+        # also pass without it.
+        before = all(attempt(project, {}, [kit.prepare, kit.test])[0])
+        return Proof(
+            True,
+            "A new test fails on the old code and passes on the new code. All other tests pass too.",
+            before,
+        )
+    fix.failure = f"With your change the tests fail:\n{output}"
+    return Proof(False, "the tests fail after the change")
+
+
+def prove_library(project: Path, fix: Fix, kit: Tool) -> Proof:
     command = kit.test or kit.build
     results, output = attempt(project, fix.files, [kit.prepare, command])
+    before = all(attempt(project, {}, [kit.prepare, command])[0])
     if all(results):
-        if kit.test:
-            return True, "All tests pass with the change."
-        return True, "This project has no tests. I only checked that it still builds."
+        if not kit.test:
+            return Proof(
+                True, "Not fully tested: this project has no tests. I only checked that it still builds."
+            )
+        if before:
+            return Proof(True, "All tests pass before and after the change.", True)
+        return Proof(True, "All tests pass with the change. They failed before it.")
     fix.failure = output
-    if all(attempt(project, {}, [kit.prepare, command])[0]):
-        return False, "it breaks the project"
+    if before:
+        return Proof(False, "it breaks the project")
     # The tests may need a website or a key that is not there, so they can't judge this change.
     if kit.test and all(attempt(project, fix.files, [kit.prepare, kit.build])[0]):
-        return (
+        return Proof(
             True,
-            "The project's tests already fail here without this change. I only checked that it builds.",
+            "Not fully tested: the project's tests already fail here without this change. "
+            "I only checked that it builds.",
         )
-    return False, "the project already fails without the change"
+    return Proof(False, "the project already fails without the change")

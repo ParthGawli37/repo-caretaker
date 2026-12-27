@@ -1,13 +1,10 @@
-import json
 from pathlib import Path
 
 import httpx
 import pytest
-from test_caretaker import FakeGitHub, repository
 
-from caretaker import fixes, locks, prove, work
+from caretaker import fixes, locks, prove, skuld, verdandi
 from caretaker.ai import AI, NoModel
-from caretaker.github import GitHub
 from caretaker.scanners import Finding
 
 SAMPLE = Path(__file__).parent.parent / "sample"
@@ -21,13 +18,10 @@ def newest(monkeypatch):
     monkeypatch.setattr(fixes, "newest_version", lambda _: "6.0.3")
 
 
-def test_tries_the_newest_version_when_the_nearest_breaks_the_project(monkeypatch, tmp_path):
+def test_has_the_newest_version_ready_when_the_nearest_breaks_the_project(tmp_path):
     (tmp_path / "requirements.txt").write_text("pyyaml==5.3\n")
-    works = lambda _, fix: ("6.0.3" in fix.title, "Tested.")  # noqa: E731
-    monkeypatch.setattr(prove, "prove", works)
-    result = work.improve(tmp_path, [FLAW], [], None)
-    assert [f.title for f, _ in result.dropped] == ["Update pyyaml from 5.3 to 5.4"]
-    assert [f.files for f, _ in result.proven] == [{"requirements.txt": "pyyaml==6.0.3\n"}]
+    [fix] = fixes.library_fixes(tmp_path, [FLAW])
+    assert verdandi.again(tmp_path, fix, None).files == {"requirements.txt": "pyyaml==6.0.3\n"}
 
 
 def test_updates_a_python_library_by_the_smallest_safe_step(tmp_path):
@@ -159,17 +153,21 @@ def review(test, edit=EDIT):
 
 
 def test_keeps_a_fix_only_if_its_test_fails_before_and_passes_after():
-    good, reason = prove.prove(SAMPLE, review(GOOD_TEST))
-    assert good, reason
-    good, reason = prove.prove(SAMPLE, review("def test_nothing():\n    assert True\n"))
+    proof = prove.prove(SAMPLE, review(GOOD_TEST))
+    good, reason = proof.good, proof.reason
+    assert good and proof.full, reason
+    proof = prove.prove(SAMPLE, review("def test_nothing():\n    assert True\n"))
+    good, reason = proof.good, proof.reason
     assert not good and "not proven" in reason
-    good, reason = prove.prove(SAMPLE, review(None))
+    proof = prove.prove(SAMPLE, review(None))
+    good, reason = proof.good, proof.reason
     assert not good and "no test" in reason
 
 
 def test_throws_away_a_fix_that_breaks_other_tests():
     breaks = {"find": "return sum(prices) / len(prices)", "replace": "return 0"}
-    good, reason = prove.prove(SAMPLE, review(GOOD_TEST, breaks))
+    proof = prove.prove(SAMPLE, review(GOOD_TEST, breaks))
+    good, reason = proof.good, proof.reason
     assert not good and "fail after" in reason
 
 
@@ -186,24 +184,6 @@ def test_project_code_cannot_see_keys(monkeypatch, tmp_path):
     assert prove.run('test -z "$GROQ_API_KEY" && test -n "$PATH"', tmp_path)[0]
 
 
-def test_a_failed_fix_goes_back_to_the_ai_once(two_keys):
-    asked = []
-
-    def answer(request):
-        question = json.loads(request.content)["messages"][1]["content"]
-        asked.append(question)
-        test = (
-            GOOD_TEST if "With your change the tests fail" in question else GOOD_TEST.replace("== 0", "== 5")
-        )
-        found = {"title": "No prices", "why": "It crashes.", "edits": [EDIT], "test": test}
-        return says(json.dumps({"problems": [found]}))(request)
-
-    ai = AI(service({"api.groq.com": answer}, []))
-    result = work.improve(SAMPLE, [], ["prices.py"], ai)
-    assert len(result.proven) == 1 and len(result.dropped) == 1
-    assert len(asked) == 2 and "assert 0 == 5" in asked[1]
-
-
 def test_waits_for_a_service_that_is_full_for_a_moment(two_keys, monkeypatch):
     waits = []
     monkeypatch.setattr("caretaker.ai.time.sleep", waits.append)
@@ -211,46 +191,6 @@ def test_waits_for_a_service_that_is_full_for_a_moment(two_keys, monkeypatch):
     ai = AI(service({"api.groq.com": lambda request: next(replies)(request)}, []))
     ai.ask("i", "q")
     assert waits == [8] and ai.used.startswith("Groq")
-
-
-class FakePulls(FakeGitHub):
-    def __init__(self, open_refs=(), known=()):
-        super().__init__([])
-        self.open_refs, self.known, self.posted = open_refs, known, []
-
-    def __call__(self, request):
-        path = request.url.path
-        if request.method == "POST":
-            self.posted.append((path.split("/", 4)[4], json.loads(request.content)))
-            return self.answer({})
-        if path.endswith("/pulls"):
-            if request.url.params["state"] == "all":
-                return self.answer([{}] if request.url.params["head"].split(":")[1] in self.known else [])
-            return self.answer([{"head": {"ref": ref}} for ref in self.open_refs])
-        if "/git/ref/" in path:
-            return self.answer({"object": {"sha": "abc"}})
-        return super().__call__(request)
-
-
-def outcome(*titles):
-    made = [fixes.Fix(t, "Ask @someone", "code", {"a.py": "x"}, ("test_a.py", "y"), "AI") for t in titles]
-    return work.Outcome(proven=[(fix, "Tested.") for fix in made])
-
-
-def test_opens_a_pull_request_on_its_own_branch():
-    fake = FakePulls()
-    assert work.send(GitHub("t", httpx.MockTransport(fake)), repository(1, "alpha"), outcome("Fix it!")) == 1
-    [(_, ref), (_, pull)] = fake.posted
-    assert ref["ref"] == "refs/heads/caretaker/fix-it"
-    assert (pull["head"], pull["base"]) == ("caretaker/fix-it", "main")
-    assert "@someone" not in pull["body"] and fake.files == {"a.py": "x", "test_a.py": "y"}
-
-
-def test_sends_at_most_three_and_never_repeats_one():
-    fake = FakePulls(open_refs=["caretaker/x", "caretaker/y", "my-work"], known=["caretaker/one"])
-    github = GitHub("t", httpx.MockTransport(fake))
-    assert work.send(github, repository(1, "alpha"), outcome("One", "Two", "Three")) == 1
-    assert fake.posted[-1][1]["title"] == "Two"
 
 
 LOCK = '[[package]]\nname = "pillow"\nversion = "{}"\n\n[[package]]\nname = "h2"\nversion = "4.4.0"\n'
@@ -274,7 +214,7 @@ def test_updates_all_libraries_of_uv_lock_together(monkeypatch, tmp_path):
     )
     assert "--upgrade-package h2 --upgrade-package pillow" in asked[0]
     assert "pillow from 12.3.0 to 13.0.0" in fix.why and "h2" not in fix.why and "2 known" in fix.why
-    assert work.branch(fix).startswith("caretaker/libraries-")
+    assert skuld.branch(fix).startswith("caretaker/libraries-")
     monkeypatch.setattr(prove, "attempt", lambda *_, **__: ([False], ""))
     assert locks.lock_fix(tmp_path, [lock_flaw("pillow 12.3.0")]) is None
 
@@ -295,5 +235,5 @@ def test_judges_a_library_update_when_tests_fail(monkeypatch, tmp_path, before, 
         return [True, works], ""
 
     monkeypatch.setattr(prove, "attempt", attempt)
-    result, reason = prove.prove(tmp_path, fixes.Fix("t", "w", "library", {"pom.xml": "new"}))
-    assert result is good and words in reason
+    proof = prove.prove(tmp_path, fixes.Fix("t", "w", "library", {"pom.xml": "new"}))
+    assert proof.good is good and not proof.full and words in proof.reason

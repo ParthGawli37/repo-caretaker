@@ -10,7 +10,7 @@ import httpx
 import pytest
 
 from caretaker import __main__ as app
-from caretaker import report, scanners
+from caretaker import report, scanners, urd
 from caretaker.github import GitHub
 
 NOW = datetime(2026, 12, 27, 9, tzinfo=UTC)
@@ -27,6 +27,7 @@ def repository(number, name, **changes):
         "fork": False,
         "archived": False,
         "size": 5,
+        "private": False,
         **changes,
     }
 
@@ -69,7 +70,7 @@ def start(monkeypatch, capsys):
     def start(fake, *arguments, found=(), unfinished=()):
         monkeypatch.setenv("CARETAKER_TOKEN", "secret-token")
         monkeypatch.setattr(app, "GitHub", lambda token: GitHub(token, httpx.MockTransport(fake)))
-        monkeypatch.setattr(app, "clone", lambda *_: None)
+        monkeypatch.setattr(urd, "clone", lambda *_: None)
         monkeypatch.setattr(scanners, "scan", lambda _: (list(found), list(unfinished)))
         code = app.main(list(arguments))
         return code, capsys.readouterr().out
@@ -82,12 +83,12 @@ FLAW = scanners.Finding("library", "high", "pom.xml", "log4j 2.0 has a known fla
 
 def test_checks_new_projects_once_and_again_after_a_push(start):
     fake = FakeGitHub([repository(1, "alpha")])
-    assert "1 to check" in start(fake, "scan", found=[FLAW])[1]
+    assert "1 to check" in start(fake, "urd", found=[FLAW])[1]
     assert "| alpha | ⚠️ Needs you | 1 | 0 | 0 | None |" in fake.files["README.md"]
-    assert "0 to check" in start(fake, "scan")[1]
+    assert "0 to check" in start(fake, "urd")[1]
 
     fake.repositories = [repository(1, "alpha", pushed_at="2026-12-27T09:00:00Z"), repository(2, "beta")]
-    assert "2 to check" in start(fake, "scan")[1]
+    assert "2 to check" in start(fake, "urd")[1]
     assert "| alpha | ✅ OK |" in fake.files["README.md"]
     assert "| beta | ✅ OK |" in fake.files["README.md"]
 
@@ -101,7 +102,7 @@ def test_leaves_out_forks_archived_empty_and_its_own_reports(start):
             repository(4, "caretaker-reports"),
         ]
     )
-    assert "1 projects, 0 to check" in start(fake, "scan")[1]
+    assert "1 projects, 0 to check" in start(fake, "urd")[1]
 
 
 def test_shows_how_far_a_scan_is_and_that_it_is_online(start):
@@ -115,64 +116,64 @@ def test_shows_how_far_a_scan_is_and_that_it_is_online(start):
 
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(GitHub, "write_file", watch)
-        start(fake, "scan")
-    assert "Scanning now: 0 of 2 done" in pages[0] and "Now checking **alpha**" in pages[0]
-    assert any("Scanning now: 1 of 2 done" in page and "| alpha |" in page for page in pages)
-    assert "Online, no scan running" in fake.files["README.md"]
+        start(fake, "urd")
+    assert "Urd is scanning: 0 of 2 projects done" in pages[0] and "Now working on **alpha**" in pages[0]
+    assert any("scanning: 1 of 2 projects done" in page and "| alpha |" in page for page in pages)
+    assert "Online, nothing running" in fake.files["README.md"]
 
 
 def test_gives_a_sign_of_life_once_an_hour(start):
     fake = FakeGitHub([repository(1, "alpha")])
-    start(fake, "scan")
+    start(fake, "urd")
     before = fake.files["README.md"]
-    start(fake, "changed")
+    start(fake, "look")
     assert fake.files["README.md"] == before
     fake.files["README.md"] = "<!-- seen 2026-01-01T00:00:00+00:00 -->\n"
-    start(fake, "changed")
+    start(fake, "look")
     assert "| alpha |" in fake.files["README.md"]
 
 
 def test_shows_the_time_in_my_time_zone():
-    page = report.page({"projects": {}}, NOW, None, "Asia/Kolkata")
+    page = report.page({"projects": {}}, [], NOW, None, "Asia/Kolkata")
     assert "27 December, 14:30" in page
 
 
 def test_forgets_a_deleted_project(start):
     fake = FakeGitHub([repository(1, "alpha")])
-    start(fake, "scan")
+    start(fake, "urd")
     fake.repositories = []
-    start(fake, "scan")
+    start(fake, "urd")
     assert "alpha" not in fake.files["README.md"]
 
 
 def test_notices_tests_that_fail_without_a_push(start, tmp_path, monkeypatch):
     fake = FakeGitHub([repository(1, "alpha")])
-    start(fake, "scan")
+    start(fake, "urd")
     fake.runs["alpha"] = "failure"
     monkeypatch.setenv("GITHUB_OUTPUT", str(tmp_path / "out"))
-    start(fake, "changed")
-    assert (tmp_path / "out").read_text() == "count=1\n"
-    start(fake, "scan")
+    start(fake, "look")
+    assert (tmp_path / "out").read_text().splitlines()[-1] == "urd=1"
+    start(fake, "urd")
     assert "| alpha | ❌ Tests fail |" in fake.files["README.md"]
 
 
 def test_an_unfinished_scan_is_never_shown_as_ok_and_is_tried_three_times(start):
     fake = FakeGitHub([repository(1, "alpha")])
     for _ in range(3):
-        assert "1 to check" in start(fake, "scan", unfinished=["libraries"])[1]
+        assert "1 to check" in start(fake, "urd", unfinished=["libraries"])[1]
         assert "❔ Not fully checked" in fake.files["README.md"]
-    assert "0 to check" in start(fake, "scan", unfinished=["libraries"])[1]
+    assert "0 to check" in start(fake, "urd", unfinished=["libraries"])[1]
 
 
 def test_the_public_log_names_no_project_and_shows_no_finding(start):
     fake = FakeGitHub([repository(1, "hidden-name")])
-    log = start(fake, "scan", found=[FLAW])[1]
+    log = start(fake, "urd", found=[FLAW])[1]
     assert "hidden-name" not in log and "log4j" not in log and "secret-token" not in log
 
 
 def test_refuses_to_write_findings_in_a_public_repository(start):
     fake = FakeGitHub([repository(1, "alpha")], private=False)
-    code, log = start(fake, "scan", found=[FLAW])
+    code, log = start(fake, "urd", found=[FLAW])
     assert code == 1 and "public" in log and not fake.files
 
 
@@ -181,9 +182,9 @@ def test_warns_two_weeks_before_the_token_ends(start):
     fake.headers = {"github-authentication-token-expiration": "2027-01-05 08:00:00 UTC"}
     github = GitHub("t", httpx.MockTransport(fake))
     github.my_repositories()
-    assert "ends on 05 January 2027" in report.page({"projects": {}}, NOW, github.token_expires)
+    assert "ends on 05 January 2027" in report.page({"projects": {}}, [], NOW, github.token_expires)
     later = datetime(2027, 3, 1, tzinfo=UTC)
-    assert "token" not in report.page({"projects": {}}, NOW, later)
+    assert "token" not in report.page({"projects": {}}, [], NOW, later)
 
 
 def test_reads_library_flaws(tmp_path):

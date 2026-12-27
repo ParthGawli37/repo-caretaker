@@ -1,10 +1,45 @@
 """The few GitHub calls the caretaker needs."""
 
 import base64
+import os
+import subprocess
 from datetime import UTC, datetime
+from pathlib import Path
 from urllib.parse import quote
 
 import httpx
+
+
+def clone(address: str, token: str, folder: Path) -> None:
+    # The token goes in through the environment, so it is not saved in the copy or shown in a process list.
+    environment = {
+        **os.environ,
+        "GIT_TERMINAL_PROMPT": "0",
+        "GIT_CONFIG_COUNT": "1",
+        "GIT_CONFIG_KEY_0": "url.https://x-access-token:" + token + "@github.com/.insteadOf",
+        "GIT_CONFIG_VALUE_0": "https://github.com/",
+    }
+    command = [
+        "git",
+        "clone",
+        "--quiet",
+        "--single-branch",
+        "--no-tags",
+        address,
+        str(folder),
+    ]
+    subprocess.run(command, env=environment, capture_output=True, check=True, timeout=600)  # noqa: S603
+
+
+def git(folder: Path, *arguments: str) -> str | None:
+    """Return what git prints, or None if it fails."""
+    done = subprocess.run(["git", "-C", str(folder), *arguments], capture_output=True, text=True)  # noqa: S603, S607
+    return done.stdout if done.returncode == 0 else None
+
+
+def head(folder: Path) -> str | None:
+    commit = git(folder, "rev-parse", "HEAD")
+    return commit.strip() if commit else None
 
 
 class GitHub:
@@ -58,10 +93,16 @@ class GitHub:
         runs = response.json()["workflow_runs"]
         return runs[0]["conclusion"] if runs else None
 
-    def post(self, path: str, body: dict, exists_ok: bool = False) -> None:
+    def post(self, path: str, body: dict, exists_ok: bool = False) -> dict:
         response = self.request("POST", path, json=body)
         if not (exists_ok and response.status_code == 422):
             response.raise_for_status()
+        return response.json()
+
+    def put(self, path: str, body: dict) -> dict:
+        response = self.request("PUT", path, json=body)
+        response.raise_for_status()
+        return response.json()
 
     def read_file(self, full_name: str, path: str, branch: str = "") -> tuple[str | None, str | None]:
         """Return a file's text and its version, or (None, None) if it does not exist."""

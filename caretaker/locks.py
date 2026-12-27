@@ -49,6 +49,7 @@ def lock_fix(folder: Path, findings: list[Finding]) -> Fix | None:
         why=f"{len(raised)} libraries have {count} known security flaws. This updates {'; '.join(changes)}.",
         kind="library",
         files={"uv.lock": new},
+        steps=[(n, before[n], v) for n, v in after.items() if n in before and before[n] != v],
         found_by="OSV-Scanner",
         key="libraries-" + hashlib.sha256(" ".join(changes).encode()).hexdigest()[:10],
     )

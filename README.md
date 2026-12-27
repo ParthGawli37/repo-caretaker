@@ -1,7 +1,7 @@
 # Repo Caretaker
 
 An AI agent that watches all my GitHub projects day and night, finds problems, writes small fixes and proves that they
-work. I get a pull request and decide. It runs on GitHub for free, so no computer has to stay on.
+work. It merges only small, fully tested ones by itself. It runs on GitHub for free, so no computer has to stay on.
 
 It checks each project for:
 
@@ -13,23 +13,46 @@ It checks each project for:
 About every 10 minutes it looks for new commits and new projects. Every Monday it checks everything again, because new
 flaws are found in old libraries. Everything it finds goes on a private status page.
 
-## Is it running?
+## The three Norns
 
-The top of the status page shows it: 🔵 with a progress bar while it scans, 🟢 when it is online and waiting, and the
-last time it was awake. If that time is more than 3 hours old, it has stopped. **Actions > Watch** shows every run.
+The agent is three separate jobs, named after the Norns of Norse myth. Each has only the keys it needs.
 
-## How it fixes a problem
+| | Urd | Verdandi | Skuld |
+|---|---|---|---|
+| Job | Finds problems | Writes fixes | Tests, rejects, opens pull requests, merges |
+| Uses | OSV-Scanner, Gitleaks, Semgrep | Free AI models, library updates | The project's own tests |
+| Never | changes code | opens a pull request | writes a fix or asks an AI |
 
-1. **Libraries:** it moves a library with a known flaw to the nearest safe version, or to the newest
-   one if that breaks a Python project. This needs no AI. It knows
+1. **Libraries:** Verdandi moves a library with a known flaw to a safe version. This needs no AI. She knows
    `requirements.txt`, `pom.xml` and `uv.lock`.
-2. **Code:** a free AI model reads the changed files, names real bugs and security holes, and writes a small change
-   and a new test for each. It tries Groq first, then OpenRouter, then NVIDIA. It reads at most 10 files of a project per check.
-3. **Proof:** the new test must fail on the old code and pass on the new code, and all other tests must still pass.
-   A fix that fails goes back to the AI once, with the test output. A fix without proof is thrown away. New tests are written for Python projects only, for now.
+2. **Code:** a free AI model reads the changed files, names real bugs and security holes, and writes a small change and
+   a new test for each. She asks Groq first, then OpenRouter, then NVIDIA, and reads at most 10 files per change.
+3. **Proof:** Skuld runs the new test on the old code, where it must fail, and on the new code, where it and all other
+   tests must pass. A rejected fix goes back to Verdandi once, with the reason. After that it is thrown away.
+   New tests are written for Python projects only, for now.
 4. **Pull request:** it says what was wrong, what changed and what was tested. At most 3 are open per project.
 
-It never merges and never changes `main`. Only the projects under `fix` in `settings.toml` get fixes.
+Only the projects under `fix` in `settings.toml` get fixes.
+
+## What Skuld may merge without me
+
+Only if `auto_merge` is on in `settings.toml`, and all of this is true:
+
+- the project has tests, and they pass before and after the change
+- a library stays on its main version (2.19 to 2.21 is fine, 12 to 13 is not)
+- a code fix changes at most 5 lines in one file, plus one new test file
+- it touches nothing about logins, keys or permissions, and no existing test
+- the checks on GitHub pass, and the project has not changed since she tested it
+- fewer than 3 fixes were merged this way in the project in the last 7 days
+- the project is not under `never_merge`
+
+Everything else waits for me as a pull request. Each merge is listed on the status page and can be undone with
+**Revert** on its pull request.
+
+## Is it running?
+
+The top of the status page shows it: 🔵 with a progress bar while a Norn works, 🟢 when it is online and waiting, and
+the last time it was awake. If that time is more than 3 hours old, it has stopped. **Actions > Watch** shows every run.
 
 ## Set it up
 
@@ -51,6 +74,7 @@ To leave out a project, add its name to `ignore` in `settings.toml`. Forks and a
 - A project's own code runs only to test a fix, as a separate user that has no rights and can't see any key.
 - The code of private projects is never sent to an AI service.
 - What the AI answers is not trusted: a change must fit the file exactly, and it can't change existing tests.
+- The AI keys are only in Verdandi's job. Skuld, who can merge, never listens to an AI.
 - The first line of the status page warns you two weeks before the token ends.
 
 ## Try it
@@ -77,12 +101,10 @@ uv run ruff check .
 
 | File | What it does |
 |---|---|
-| `caretaker/__main__.py` | Finds what changed, scans it and saves the result |
+| `caretaker/urd.py` | Finds what changed and scans it |
+| `caretaker/verdandi.py` | Writes fixes, with `ai.py`, `fixes.py` and `locks.py` |
+| `caretaker/skuld.py` | Judges fixes, opens pull requests and merges, with `prove.py` |
+| `caretaker/well.py` | What the Norns share, kept in the private repository |
 | `caretaker/scanners.py` | Runs the scanners and reads their results |
-| `caretaker/ai.py` | Asks a free AI model, and the next one if the first is full |
-| `caretaker/fixes.py` | Turns problems into small changes |
-| `caretaker/locks.py` | Updates the libraries in `uv.lock` |
-| `caretaker/prove.py` | Runs the tests before and after a change |
-| `caretaker/work.py` | Puts these steps together and opens pull requests |
 | `caretaker/report.py` | Writes the status page |
 | `caretaker/github.py` | Talks to GitHub |

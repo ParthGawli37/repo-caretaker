@@ -1,7 +1,7 @@
 """Turns problems into small changes. Nothing here is trusted until caretaker.prove has checked it."""
 
 import re
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 import httpx
@@ -40,9 +40,20 @@ class Fix:
     test: tuple[str, str] | None = None  # path and text of a new test
     found_by: str = ""
     other: "Fix | None" = None  # tried if this one breaks the project
+    steps: list[tuple[str, str, str]] = field(default_factory=list)  # library, old and new version
     key: str = ""  # names the branch, if the title is not enough to tell two fixes apart
     question: str = ""  # what the AI was asked
     failure: str = ""  # why the proof failed, for the second try
+
+    as_dict = asdict
+
+    @classmethod
+    def from_dict(cls, data: dict) -> "Fix":
+        fix = cls(**data)
+        fix.test = tuple(fix.test) if fix.test else None
+        fix.steps = [tuple(step) for step in fix.steps]
+        fix.other = cls.from_dict(fix.other) if fix.other else None
+        return fix
 
 
 def inside(folder: Path, name: str) -> Path | None:
@@ -107,7 +118,7 @@ def update(where: str, path: Path, name: str, old: str, new: str, why: str) -> F
     if not changed or changed == text:
         return None
     title = f"Update {name.split(':')[-1]} from {old} to {new}"
-    return Fix(title, why, "library", {where: changed}, found_by="OSV-Scanner")
+    return Fix(title, why, "library", {where: changed}, found_by="OSV-Scanner", steps=[(name, old, new)])
 
 
 def raise_version(file: str, text: str, name: str, old: str, new: str) -> str | None:
@@ -149,19 +160,18 @@ def reviewable(folder: Path, names: list[str]) -> list[str]:
     return chosen
 
 
-def code_fixes(folder: Path, names: list[str], findings: list[Finding], ai: AI, test_path) -> list[Fix]:
-    """Ask the model about each file. `test_path` names the new test file, or gives None if none fits."""
+def code_fixes(folder: Path, name: str, findings: list[Finding], ai: AI, test_path) -> list[Fix]:
+    """Ask the model about one file. `test_path` names a new test file, or gives None if none fits."""
+    text = (folder / name).read_text(errors="replace")
+    hints = [f"line {f.where.rsplit(':', 1)[1]}: {f.advice}" for f in findings if scanner_hit(f, name)]
+    question = f"File: {name}\n<file>\n{text}\n</file>\nScanner results:\n" + ("\n".join(hints) or "none")
+    if example := existing_test(folder):
+        question += f"\nAn existing test, to show how this project tests:\n<file>\n{example}\n</file>"
     fixes = []
-    for name in reviewable(folder, names):
-        text = (folder / name).read_text(errors="replace")
-        hints = [f"line {f.where.rsplit(':', 1)[1]}: {f.advice}" for f in findings if scanner_hit(f, name)]
-        question = f"File: {name}\n<file>\n{text}\n</file>\nScanner results:\n" + ("\n".join(hints) or "none")
-        if example := existing_test(folder):
-            question += f"\nAn existing test, to show how this project tests:\n<file>\n{example}\n</file>"
-        for number, problem in enumerate(ai.ask(INSTRUCTIONS, question).get("problems") or []):
-            if fix := read_problem(problem, name, text, test_path(name, number)):
-                fix.found_by, fix.question = f"AI review ({ai.used})", question
-                fixes.append(fix)
+    for problem in ai.ask(INSTRUCTIONS, question).get("problems") or []:
+        if fix := read_problem(problem, name, text, test_path(name)):
+            fix.found_by, fix.question = f"AI review ({ai.used})", question
+            fixes.append(fix)
     return fixes
 
 

@@ -1,4 +1,4 @@
-"""Tries the caretaker on a folder on this computer and changes nothing in it.
+"""Tries Verdandi and Skuld on a folder on this computer and changes nothing in it.
 
 python -m caretaker.try_folder sample results
 """
@@ -9,8 +9,8 @@ import sys
 import tempfile
 from pathlib import Path
 
-from caretaker import scanners, work
-from caretaker.ai import AI
+from caretaker import prove, scanners, skuld, verdandi
+from caretaker.ai import AI, NoModel
 
 
 def main(source: str, output: str) -> int:
@@ -22,32 +22,53 @@ def main(source: str, output: str) -> int:
             ".git", ".venv", "__pycache__", "node_modules", "target", "planted.toml"
         )
         shutil.copytree(source, folder, ignore=skip)
+
         findings, unfinished = scanners.scan(folder)
-        print(f"Scanners: {len(findings)} problems found")
+        print(f"URD found {len(findings)} problems")
         for f in findings:
             print(f"  {f.where}: {f.title}. {f.advice}"[:200])
         if unfinished:
-            print(f"Could not finish: {', '.join(unfinished)}")
+            print(f"  Could not finish: {', '.join(unfinished)}")
+
         ai = AI()
-        outcome = work.improve(
-            folder, findings, work.changed_files(folder, None), ai if ai.services else None
-        )
-        if not ai.services or outcome.ai_unavailable:
-            print("No AI model answered, so the code review is missing or not complete")
-        for number, (fix, proof) in enumerate(outcome.proven, 1):
-            print(f"\nFIX {number}: {fix.title}\n  {fix.why}\n  {proof}\n  {fix.found_by}")
-            text = [f"# {fix.title}", "", work.description(fix, proof), "", "```diff"]
-            new = fix.files | ({fix.test[0]: fix.test[1]} if fix.test else {})
-            for name, after in new.items():
-                path = folder / name
-                before = path.read_text().splitlines() if path.exists() else []
-                text += difflib.unified_diff(
-                    before, after.splitlines(), f"a/{name}", f"b/{name}", lineterm=""
-                )
-            (results / f"fix-{number}.md").write_text("\n".join([*text, "```", ""]))
-        for fix, reason in outcome.dropped:
-            print(f"\nTHROWN AWAY: {fix.title}\n  {reason}")
+        helper = ai if ai.services else None
+        written, complete = verdandi.write(folder, findings, verdandi.changed_files(folder, None), helper)
+        print(f"\nVERDANDI wrote {len(written)} fixes")
+        if not helper or not complete:
+            print("  No AI model answered, so the code review is missing or not complete")
+
+        number = 0
+        for first in written:
+            fix, tries = first, 0
+            while fix:
+                proof = prove.prove(folder, fix)
+                print(f"\nSKULD {'accepts' if proof.good else 'rejects'}: {fix.title}")
+                print(f"  {fix.why}\n  {proof.reason}\n  {fix.found_by}")
+                if proof.good:
+                    ask = skuld.why_ask(folder, fix, proof)
+                    print(
+                        f"  You decide, because {ask}."
+                        if ask
+                        else "  Small and fully tested: she may merge it."
+                    )
+                    number += 1
+                    save(results / f"fix-{number}.md", folder, fix, skuld.description(fix, proof, ask))
+                    break
+                try:
+                    fix = verdandi.again(folder, fix, helper) if tries == 0 else None
+                except NoModel:
+                    fix = None
+                tries += 1
     return 0
+
+
+def save(file: Path, folder: Path, fix: verdandi.Fix, text: str) -> None:
+    lines = [f"# {fix.title}", "", text, "", "```diff"]
+    for name, after in (fix.files | ({fix.test[0]: fix.test[1]} if fix.test else {})).items():
+        path = folder / name
+        before = path.read_text().splitlines() if path.exists() else []
+        lines += difflib.unified_diff(before, after.splitlines(), f"a/{name}", f"b/{name}", lineterm="")
+    file.write_text("\n".join([*lines, "```", ""]))
 
 
 if __name__ == "__main__":
