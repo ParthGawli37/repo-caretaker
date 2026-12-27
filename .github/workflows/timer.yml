@@ -1,0 +1,33 @@
+# GitHub's own timer can be hours late or skip runs. This one rests 10 minutes, wakes Urd and starts itself again.
+# The rest is the wait timer of the environment "ten-minutes", so no computer runs in the meantime.
+# Urd starts it again whenever it has stopped.
+name: Timer
+
+on: workflow_dispatch
+
+permissions:
+  actions: write # to start Urd and itself
+  contents: read
+
+# At most one rests and one waits behind it, so it can never pile up.
+concurrency: timer
+
+jobs:
+  timer:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: ten-minutes
+    steps:
+      - name: Wake Urd, then rest again
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          created=$(gh api "repos/$GH_REPO/actions/runs/$GITHUB_RUN_ID" --jq .created_at)
+          if [ $(( $(date +%s) - $(date -d "$created" +%s) )) -lt 480 ]; then
+            # Without the rest it would start itself again and again, so it stops here.
+            echo "::notice::Give the environment 'ten-minutes' a wait timer of 10 minutes first. The README shows how."
+            exit 0
+          fi
+          gh workflow run watch.yml
+          gh workflow run timer.yml

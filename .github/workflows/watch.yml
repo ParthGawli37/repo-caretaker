@@ -62,3 +62,11 @@ jobs:
           CARETAKER_TOKEN: ${{ secrets.CARETAKER_TOKEN }}
           WAKE_TOKEN: ${{ github.token }}
         run: uv run --locked --no-dev python -m caretaker urd $ALL
+      - name: Start the timer again if it has stopped
+        if: always() && steps.setup.outputs.ready
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          latest=$(gh api "repos/$GH_REPO/actions/workflows/timer.yml/runs?per_page=1" --jq '.workflow_runs[0].status')
+          if [ "${latest:-completed}" = completed ]; then gh workflow run timer.yml; fi

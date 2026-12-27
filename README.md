@@ -82,7 +82,10 @@ the last time it was awake. If that time is more than 3 hours old, it has stoppe
 4. Make a free [Groq key](https://console.groq.com/keys) and a free [OpenRouter key](https://openrouter.ai/keys) and
    save them the same way as `GROQ_API_KEY` and `OPENROUTER_API_KEY`. One is enough. Without them there is no AI review.
    An [NVIDIA key](https://build.nvidia.com), saved as `NVIDIA_API_KEY`, is an optional extra backup.
-5. Open **Actions > Urd > Run workflow** to start the first check. After that it runs by itself.
+5. Open **Settings > Environments > New environment**, name it `ten-minutes`, tick **Wait timer**, enter `10` and save.
+   GitHub's own timer can be hours late. This makes the agent rest exactly 10 minutes between two looks, for free and
+   without a computer that runs meanwhile.
+6. Open **Actions > Urd > Run workflow** to start the first check. After that it runs by itself.
 
 To leave out a project, add its name to `ignore` in `settings.toml`. Forks and archived projects are always left out.
 
