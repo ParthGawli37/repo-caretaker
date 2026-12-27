@@ -96,13 +96,15 @@ def basics(folder: Path) -> list[Finding]:
 
 PHONE = re.compile(r"(?<![\w.+/-])(?:\+91[\s-]?|0)?([6-9]\d{4}[\s-]?\d{5})(?![\w-]|\.\d)")
 FOREIGN_PHONE = re.compile(r"(?<![\w.+/-])\+(?!91)([1-9]\d{9,13})(?![\w-]|\.\d)")
-EMAIL = re.compile(r"(?<![\w.+/:-])([\w.+-]+)@([\w-]+(?:\.[\w-]+)+)")
+EMAIL = re.compile(r"(?<![\w.+/:-])([\w.+-]+)@([\w-]+(?:\.[\w-]+)*\.[A-Za-z]{2,})\b")
 MADE_UP = re.compile(
-    r"example|test|dummy|fake|sample|noreply|yourname|your[-_.]?email|domain|localhost|invalid"
+    r"example|test|dummy|fake|sample|noreply|yourname|your[-_.]?email|domain|localhost|invalid|\.local$"
 )
 NOT_READ = re.compile(
     r"(lock|\.lock|\.min\.\w+|\.svg|\.csv\.map|\.map)$|(^|/)(package-lock\.json|pnpm-lock\.yaml|LICEN[SC]E)"
 )
+LOGIN = "A file with a saved login"
+HOLDS_LOGIN = re.compile(r"token|cookie|passw|secret|auth|\bsid\b", re.IGNORECASE)
 PERSONAL = (
     (re.compile(r"(^|/)\.env(\.(local|production|prod|dev))?$"), "high", "A file for passwords and keys"),
     (
@@ -114,7 +116,7 @@ PERSONAL = (
     (
         re.compile(r"(^|/)(cookies?|session|credentials)\.(txt|json|pkl)$"),
         "high",
-        "A file with a saved login",
+        LOGIN,
     ),
 )
 
@@ -131,7 +133,7 @@ def private_data(folder: Path) -> list[Finding]:
         if is_test(name):
             continue
         for pattern, severity, title in PERSONAL:
-            if pattern.search(name):
+            if pattern.search(name) and (title != LOGIN or HOLDS_LOGIN.search(text(folder, name))):
                 advice = "If it is real, remove it, add it to .gitignore and change what was in it"
                 found.append(Finding("private", severity, name, f"{title} is in the project", advice))
         if NOT_READ.search(name):
@@ -199,7 +201,7 @@ def languages(folder: Path) -> list[tuple[str, str, str]]:
 
 
 NAMES = {"python": "Python", "java": "Java", "nodejs": "Node.js"}
-CALENDARS = {"python": "python", "java": "oracle-jdk", "nodejs": "nodejs"}
+CALENDARS = {"python": "python", "java": "eclipse-temurin", "nodejs": "nodejs"}
 
 
 def ended(cycles: list[dict], version: str, today: date) -> str | None:

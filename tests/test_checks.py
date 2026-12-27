@@ -71,6 +71,9 @@ def test_finds_private_data_and_never_repeats_it(make):
             "photo.toml": 'link = "https://site.org/photo_(9812073465).jpg"\nid = 98120734651234\n',
             "tests/data.py": 'PHONE = "9812073465"\n',
             ".env": "KEY=1",
+            "package.json": '{"packageManager": "pnpm@10.28.0", "owner": "owner@shop.local"}',
+            "session.json": '{"last_greet_date": "today"}',
+            "old/session.json": '{"token": "abc"}',
             "voice.db": "",
         }
     )
@@ -79,6 +82,7 @@ def test_finds_private_data_and_never_repeats_it(make):
         ("main.py:1", "medium"),
         ("main.py:2", "low"),
         (".env", "high"),
+        ("old/session.json", "high"),
         ("voice.db", "medium"),
     }
     assert not any("98120" in str(f) or "someone" in str(f) for f in found)
@@ -100,7 +104,7 @@ def test_finds_languages_without_support(make, monkeypatch):
     lists = {
         "python": [{"cycle": "3.8", "eol": "2024-10-07"}],
         "nodejs": [{"cycle": "24", "eol": "2999-04-30"}],
-        "oracle-jdk": [{"cycle": "8", "eol": False}],
+        "eclipse-temurin": [{"cycle": "8", "eol": False}],
     }
     [found] = checks.old_languages(folder, web(lists))
     assert found.title == "Python 3.8 gets no more security updates" and "2024-10-07" in found.advice
