@@ -112,7 +112,8 @@ def update(where: str, path: Path, name: str, old: str, new: str, why: str) -> F
 def raise_version(file: str, text: str, name: str, old: str, new: str) -> str | None:
     if file.startswith("requirements") and file.endswith(".txt"):
         flexible = re.sub(r"[-_.]+", "[-_.]+", name)
-        pattern = rf"(?im)^({flexible}(?:\[[^\]]*\])?\s*==\s*){re.escape(old)}(?=\s|;|#|$)"
+        same = re.escape(re.sub(r"(\.0)+$", "", old)) + r"(?:\.0)*"  # the scanner writes 5.3 as 5.3.0
+        pattern = rf"(?im)^({flexible}(?:\[[^\]]*\])?\s*==\s*){same}(?=\s|;|#|$)"
         return re.sub(pattern, rf"\g<1>{new}", text)
     if file == "pom.xml" and ":" in name:
         group, artifact = (re.escape(part) for part in name.split(":", 1))

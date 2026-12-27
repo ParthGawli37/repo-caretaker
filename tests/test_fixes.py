@@ -37,6 +37,15 @@ def test_updates_a_python_library_by_the_smallest_safe_step(tmp_path):
     assert fix.title == "Update pyyaml from 5.3 to 5.4"
 
 
+def test_updates_a_version_that_the_scanner_writes_longer(tmp_path):
+    (tmp_path / "requirements.txt").write_text("pyyaml==5.3\n")
+    longer = Finding(
+        "library", "high", "requirements.txt", "pyyaml 5.3.0 has a known flaw (X)", "Fixed in 5.4"
+    )
+    [fix] = fixes.library_fixes(tmp_path, [longer])
+    assert fix.files == {"requirements.txt": "pyyaml==5.4\n"}
+
+
 def test_one_update_fixes_all_flaws_of_a_library(tmp_path):
     (tmp_path / "requirements.txt").write_text("pyyaml==5.3\n")
     second = Finding(
