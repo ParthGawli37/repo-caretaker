@@ -5,7 +5,7 @@ ignore = []
 fix = ["FakeStore-API-Automation", "docintel-platform"]
 
 # Let Skuld merge small, fully tested fixes and updates by herself. Her rules are in caretaker/skuld.py.
-auto_merge = false
+auto_merge = true
 
 # Projects where she never merges: the live website, and the caretaker's own rules.
 never_merge = ["portfolio", "repo-caretaker"]
