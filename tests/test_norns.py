@@ -240,7 +240,7 @@ def test_stops_merging_after_three_in_a_week(world):
     assert records[-1]["status"] == "yours" and "already merged" in records[-1]["reason"]
 
 
-GOOD = Proof(True, "Tested.", True)
+GOOD = Proof(True, "Tested.", True, True)
 
 
 @pytest.mark.parametrize(
@@ -390,3 +390,22 @@ def test_wakes_through_github_and_keeps_the_key_to_itself(world, monkeypatch, ca
     address = "https://api.github.com/repos/me/agent/actions/workflows/skuld.yml/dispatches"
     assert asked == [(address, {"ref": "main"})]
     assert "WAKE_TOKEN" not in os.environ and "short-lived" not in capsys.readouterr().out
+
+
+def test_asks_when_a_fix_only_changes_the_answer(world):
+    test = "import prices\n\n\ndef test_tax():\n    assert prices.with_tax(0) == 1\n"
+    edit = {
+        "find": "return round(price * (1 + rate), 2)",
+        "replace": "return round(price * (1 + rate), 2) or 1",
+    }
+    [record], _ = run(world, "urd", "verdandi", "skuld", answers=[found(test, edit)])
+    assert record["status"] == "yours" and "which answer is right" in record["reason"]
+
+
+def test_verdandi_helps_with_a_fix_before_the_next_scan(world):
+    run(world, "urd", "verdandi", "skuld", answers=[found(GOOD_TEST.replace("== 0", "== 5"))])
+    state = json.loads(world.files["state.json"])
+    del state["projects"]["1"]["checked"]
+    world.files["state.json"] = json.dumps(state)
+    [record], _ = run(world, "verdandi", answers=[found()])
+    assert record["status"] == "written"

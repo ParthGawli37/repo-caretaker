@@ -5,6 +5,7 @@ can't look into the caretaker's own process or files.
 """
 
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -23,6 +24,7 @@ class Proof:
     good: bool  # the fix may be sent
     reason: str  # what was checked, in plain words
     full: bool = False  # the project has tests, and they pass before and after
+    crash: bool = False  # the old code crashed in the changed file, so it was wrong for sure
 
 
 @dataclass(frozen=True)
@@ -167,6 +169,12 @@ def attempt(
         return results + [False] * (len(commands) - len(results)), output
 
 
+def crashed(output: str, fix: Fix) -> bool:
+    """Say whether the changed code itself crashed. A test that only expects another answer proves less."""
+    places = re.findall(r"(?m)^(\S+?):\d+: (\w+)", output)
+    return bool(places) and places[-1][0] in fix.files and places[-1][1] != "AssertionError"
+
+
 def prove(project: Path, fix: Fix) -> Proof:
     kit = tool(project)
     if not kit:
@@ -181,7 +189,7 @@ def prove_code(project: Path, fix: Fix, kit: Tool) -> Proof:
         return Proof(False, "there is no test that proves the problem")
     name, text = fix.test
     one = f"{kit.test} {name}"
-    (ready, old), _ = attempt(project, {name: text}, [kit.prepare, one])
+    (ready, old), failure = attempt(project, {name: text}, [kit.prepare, one])
     if not ready:
         return Proof(False, "the project could not be set up")
     if old:
@@ -196,6 +204,7 @@ def prove_code(project: Path, fix: Fix, kit: Tool) -> Proof:
             True,
             "A new test fails on the old code and passes on the new code. All other tests pass too.",
             before,
+            crashed(failure, fix),
         )
     fix.failure = f"With your change the tests fail:\n{output}"
     return Proof(False, "the tests fail after the change")

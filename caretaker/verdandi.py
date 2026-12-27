@@ -97,7 +97,7 @@ def work(github: GitHub, well: Well, ai: AI) -> None:
             continue
         # Code of a private project is never shown to an AI service.
         helper = None if project["private"] else ai
-        checked = project["checked"]
+        checked = project.get("checked")
         with tempfile.TemporaryDirectory() as temporary:
             folder = Path(temporary) / "project"
             try:
@@ -140,7 +140,7 @@ def stale(record: dict, folder: Path) -> bool:
     return changed is None or bool(set(changed.split("\0")) & set(record["fix"]["files"]))
 
 
-def new_fixes(well: Well, key: str, folder: Path, ai: AI | None, checked: str) -> int:
+def new_fixes(well: Well, key: str, folder: Path, ai: AI | None, checked: str | None) -> int:
     project = well.projects[key]
     now = head(folder)
     # A project from before there was a list of unread files is read from the start.
@@ -161,6 +161,7 @@ def new_fixes(well: Well, key: str, folder: Path, ai: AI | None, checked: str) -
         and (
             r["commit"] == now
             or (r["status"] not in ("thrown", "merged", "accepted") and not stale(r, folder))
+            or (r["status"] == "merged" and r["fix"]["kind"] == "code")  # also when the owner undid it
         )
     }
     new = [fix for fix in written if (fix.key or fix.title) not in old]

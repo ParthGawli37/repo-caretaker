@@ -6,6 +6,7 @@ tested fixes.
 
 import difflib
 import re
+import shutil
 import subprocess
 import tempfile
 from datetime import UTC, datetime, timedelta
@@ -60,6 +61,8 @@ def why_ask(folder: Path, fix: Fix, proof: Proof) -> str | None:
         return f"it changes more than {MOST_LINES} lines"
     if SENSITIVE.search(name) or any(SENSITIVE.search(line) for line in lines):
         return "it touches code for logins, keys or permissions"
+    if not proof.crash:
+        return "it changes what the code answers, and only you know which answer is right"
     return None
 
 
@@ -124,7 +127,7 @@ def judge(github: GitHub, well: Well, key: str, record: dict, folder: Path) -> N
 
     if record["status"] != "proven" or record["commit"] != now:
         proof = prove.prove(folder, fix)
-        record["commit"], record["proof"] = now, [proof.good, proof.reason, proof.full]
+        record["commit"], record["proof"] = now, [proof.good, proof.reason, proof.full, proof.crash]
         if not proof.good:
             record["fix"]["failure"] = fix.failure
             if record["url"]:
@@ -238,6 +241,8 @@ def work(github: GitHub, well: Well) -> None:
                     well.save()
                     well.pass_on("skuld")
             if checked:
+                for name in well.settings["skip"].get(project["name"], ()):
+                    shutil.rmtree(folder / name, ignore_errors=True)
                 project["start"] = [f.as_dict() for f in starts.check(folder)]
                 project["built_for"] = checked
                 built += 1

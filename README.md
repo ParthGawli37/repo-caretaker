@@ -60,6 +60,7 @@ Only if `auto_merge` is on in `settings.toml`, and all of this is true:
 - the project has tests, and they pass before and after the change
 - a library stays on its main version (2.19 to 2.21 is fine, 12 to 13 is not)
 - a code fix changes at most 5 lines in one file, plus one new test file
+- the old code crashed in the new test. When a fix only changes an answer, I decide which answer is right
 - it touches nothing about logins, keys or permissions, and no existing test
 - the checks on GitHub pass, and the project has not changed since she tested it
 - fewer than 3 fixes were merged this way in the project in the last 7 days
@@ -82,7 +83,7 @@ the last time it was awake. If that time is more than 3 hours old, it has stoppe
 4. Make a free [Groq key](https://console.groq.com/keys) and a free [OpenRouter key](https://openrouter.ai/keys) and
    save them the same way as `GROQ_API_KEY` and `OPENROUTER_API_KEY`. One is enough. Without them there is no AI review.
    An [NVIDIA key](https://build.nvidia.com), saved as `NVIDIA_API_KEY`, is an optional extra backup.
-5. Open **Settings > Environments > New environment**, name it `ten-minutes`, tick **Wait timer**, enter `10` and save.
+5. Open **Settings > Environments > New environment**, name it `Urd-10-min-wake-up`, tick **Wait timer**, enter `10` and save.
    GitHub's own timer can be hours late. This makes the agent rest exactly 10 minutes between two looks, for free and
    without a computer that runs meanwhile.
 6. Open **Actions > Urd > Run workflow** to start the first check. After that it runs by itself.
