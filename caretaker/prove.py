@@ -5,6 +5,7 @@ can't look into the caretaker's own process or files.
 """
 
 import os
+import shlex
 import shutil
 import subprocess
 import tempfile
@@ -81,10 +82,27 @@ def run(command: str, folder: Path) -> bool:
     user = os.environ.get("SANDBOX_USER")
     if user:
         settings = [f"{key}={value}" for key, value in environment.items()]
-        full = ["sudo", "-n", "-u", user, "env", "-i", *settings, *full]
+        # Only that user may open the folder, so the command goes there itself.
+        full = [
+            "sudo",
+            "-n",
+            "-u",
+            user,
+            "env",
+            "-i",
+            *settings,
+            "bash",
+            "-c",
+            f"cd {shlex.quote(str(folder))} && {command}",
+        ]
     try:
         done = subprocess.run(  # noqa: S603
-            full, cwd=folder, env=environment, capture_output=True, timeout=TIMEOUT, stdin=subprocess.DEVNULL
+            full,
+            cwd="/" if user else folder,
+            env=environment,
+            capture_output=True,
+            timeout=TIMEOUT,
+            stdin=subprocess.DEVNULL,
         )
         return done.returncode == 0
     except subprocess.TimeoutExpired:

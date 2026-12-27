@@ -18,7 +18,7 @@ flaws are found in old libraries. Everything it finds goes on a private status p
 1. **Libraries:** it moves a library with a known flaw to the nearest safe version, or to the newest
    one if that breaks a Python project. This needs no AI.
 2. **Code:** a free AI model reads the changed files, names real bugs and security holes, and writes a small change
-   and a new test for each. It tries Groq first, then OpenRouter. It reads at most 10 files of a project per check.
+   and a new test for each. It tries Groq first, then OpenRouter, then NVIDIA. It reads at most 10 files of a project per check.
 3. **Proof:** the new test must fail on the old code and pass on the new code, and all other tests must still pass.
    A fix without that proof is thrown away. New tests are written for Python projects only, for now.
 4. **Pull request:** it says what was wrong, what changed and what was tested. At most 3 are open per project.
@@ -33,6 +33,7 @@ It never merges and never changes `main`. Only the projects under `fix` in `sett
 3. In this repository, open **Settings > Secrets and variables > Actions** and save the token as `CARETAKER_TOKEN`.
 4. Make a free [Groq key](https://console.groq.com/keys) and a free [OpenRouter key](https://openrouter.ai/keys) and
    save them the same way as `GROQ_API_KEY` and `OPENROUTER_API_KEY`. One is enough. Without them there is no AI review.
+   An [NVIDIA key](https://build.nvidia.com), saved as `NVIDIA_API_KEY`, is an optional extra backup.
 5. Open **Actions > Watch > Run workflow** to start the first check. After that it runs by itself.
 
 To leave out a project, add its name to `ignore` in `settings.toml`. Forks and archived projects are always left out.

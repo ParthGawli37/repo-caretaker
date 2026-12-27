@@ -19,6 +19,13 @@ SERVICES = [
         "url": "https://openrouter.ai/api/v1",
         "models": ["openrouter/free"],
     },
+    {
+        # Last, because NVIDIA gives this free access for trying things out, not for daily use.
+        "name": "NVIDIA",
+        "key": "NVIDIA_API_KEY",
+        "url": "https://integrate.api.nvidia.com/v1",
+        "models": ["openai/gpt-oss-120b", "openai/gpt-oss-20b"],
+    },
 ]
 
 # In tokens, thinking included. A model can think in circles, and Groq counts this in its limit per minute.
