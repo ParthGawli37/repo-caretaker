@@ -1,5 +1,12 @@
 # Projects to leave out, by name. Forks and archived projects are always left out.
 ignore = []
 
+# Projects that get pull requests with fixes. The others are only checked.
+fix = ["FakeStore-API-Automation", "docintel-platform"]
+
 # The private repository that holds the status page. Findings are written only there.
 reports = "caretaker-reports"
+
+# Folders to leave out of a project. The sample has its problems on purpose.
+[skip]
+repo-caretaker = ["sample/"]

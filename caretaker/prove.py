@@ -1,0 +1,140 @@
+"""Runs a project's tests before and after a change. This is the only place where project code runs.
+
+It runs with an empty environment, so it can't read any key. On GitHub it also runs as another user, so it
+can't look into the caretaker's own process or files.
+"""
+
+import os
+import shutil
+import subprocess
+import tempfile
+from dataclasses import dataclass
+from pathlib import Path
+
+from caretaker.fixes import Fix, inside
+
+TIMEOUT = 900
+
+
+@dataclass(frozen=True)
+class Tool:
+    name: str
+    prepare: str
+    test: str
+    build: str
+    new_test: str | None  # where a new test goes; {n} is replaced to keep the name free
+
+
+def has_tests(folder: Path, *patterns: str) -> bool:
+    return any(".git" not in p.parts for pattern in patterns for p in folder.rglob(pattern))
+
+
+def tool(folder: Path) -> Tool | None:
+    if (folder / "pom.xml").exists():
+        maven = "sh ./mvnw" if (folder / "mvnw").exists() else "mvn"
+        tests = has_tests(folder / "src" / "test", "*.java") if (folder / "src" / "test").exists() else False
+        return Tool("Maven", "", f"{maven} -B -q test" if tests else "", f"{maven} -B -q test-compile", None)
+    if (
+        (folder / "requirements.txt").exists()
+        or (folder / "pyproject.toml").exists()
+        or [*folder.glob("*.py")]
+    ):
+        prepare = "python3 -m venv ../venv && . ../venv/bin/activate && pip install -q pytest"
+        if (folder / "requirements.txt").exists():
+            prepare += " -r requirements.txt"
+        elif (folder / "pyproject.toml").exists():
+            prepare += " ."
+        place = "tests/test_caretaker_{n}.py" if (folder / "tests").is_dir() else "test_caretaker_{n}.py"
+        test = (
+            ". ../venv/bin/activate && python -m pytest -q"
+            if has_tests(folder, "test_*.py", "*_test.py")
+            else ""
+        )
+        return Tool("pytest", prepare, test, "python3 -m compileall -q .", place)
+    if (folder / "package.json").exists():
+        install = "npm ci" if (folder / "package-lock.json").exists() else "npm install"
+        tests = '"test"' in (folder / "package.json").read_text()
+        return Tool("npm", install, "npm test" if tests else "", "npm run --if-present build", None)
+    return None
+
+
+def run(command: str, folder: Path) -> bool:
+    environment = {"PATH": os.environ["PATH"], "HOME": str(folder.parent), "LANG": "C.UTF-8", "CI": "true"}
+    for name in ("JAVA_HOME", "HTTPS_PROXY", "SSL_CERT_FILE", "PIP_CERT", "JAVA_TOOL_OPTIONS"):
+        if name in os.environ:
+            environment[name] = os.environ[name]
+    full = ["bash", "-c", command]
+    user = os.environ.get("SANDBOX_USER")
+    if user:
+        settings = [f"{key}={value}" for key, value in environment.items()]
+        full = ["sudo", "-n", "-u", user, "env", "-i", *settings, *full]
+    try:
+        done = subprocess.run(  # noqa: S603
+            full, cwd=folder, env=environment, capture_output=True, timeout=TIMEOUT, stdin=subprocess.DEVNULL
+        )
+        return done.returncode == 0
+    except subprocess.TimeoutExpired:
+        return False
+    finally:
+        if user:  # nothing the project started may stay behind
+            subprocess.run(["sudo", "-n", "pkill", "-KILL", "-u", user], capture_output=True)  # noqa: S603, S607
+
+
+def attempt(project: Path, files: dict[str, str], commands: list[str]) -> list[bool]:
+    """Run commands in a fresh copy of the project with some files replaced."""
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temporary:
+        folder = Path(temporary) / "project"
+        shutil.copytree(project, folder, symlinks=True, ignore=shutil.ignore_patterns(".git"))
+        for name, text in files.items():
+            path = inside(folder, name)
+            if not path:  # a link that leads out of the project
+                return [False] * len(commands)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text)
+        if user := os.environ.get("SANDBOX_USER"):
+            subprocess.run(["sudo", "-n", "chown", "-R", user, temporary], check=True)  # noqa: S603, S607
+        results = []
+        try:
+            for command in commands:
+                results.append(run(command, folder) if command else True)
+                if not results[-1]:
+                    break
+        finally:
+            if user:
+                me = str(os.getuid())
+                subprocess.run(["sudo", "-n", "chown", "-R", me, temporary], check=True)  # noqa: S603, S607
+        return results + [False] * (len(commands) - len(results))
+
+
+def prove(project: Path, fix: Fix) -> tuple[bool, str]:
+    """Return whether a fix may be sent, and what was checked, in plain words."""
+    kit = tool(project)
+    if not kit:
+        return False, "I don't know how to run this kind of project"
+
+    if fix.test and kit.test:
+        name, text = fix.test
+        one = f"{kit.test} {name}"
+        ready, old = attempt(project, {name: text}, [kit.prepare, one])
+        if not ready:
+            return False, "the project could not be set up"
+        if old:
+            return False, "its test also passes on the old code, so the problem is not proven"
+        if all(attempt(project, fix.files | {name: text}, [kit.prepare, one, kit.test])):
+            return (
+                True,
+                "A new test fails on the old code and passes on the new code. All other tests pass too.",
+            )
+        return False, "the tests fail after the change"
+
+    if fix.kind == "code":
+        return False, "there is no test that proves the problem"
+
+    command = kit.test or kit.build
+    before = all(attempt(project, {}, [kit.prepare, command]))
+    after = all(attempt(project, fix.files, [kit.prepare, command]))
+    if not after:
+        return False, "it breaks the project" if before else "the project already fails without the change"
+    if kit.test:
+        return True, "All tests pass with the change." + ("" if before else " They failed before it.")
+    return True, "This project has no tests. I only checked that it still builds."

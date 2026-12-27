@@ -12,7 +12,8 @@ import tomllib
 from datetime import UTC, datetime
 from pathlib import Path
 
-from caretaker import report, scanners
+from caretaker import report, scanners, work
+from caretaker.ai import AI
 from caretaker.github import GitHub
 
 MAX_TRIES = 3
@@ -60,18 +61,41 @@ def clone(repository: dict, token: str, folder: Path) -> None:
     subprocess.run(command, env=environment, capture_output=True, check=True, timeout=600)  # noqa: S603
 
 
-def check(repository: dict, github: GitHub, known: dict | None) -> dict:
+def head(folder: Path) -> str | None:
+    command = ["git", "-C", str(folder), "rev-parse", "HEAD"]
+    done = subprocess.run(command, capture_output=True, text=True)  # noqa: S603
+    return done.stdout.strip() if done.returncode == 0 else None
+
+
+def check(repository: dict, github: GitHub, known: dict | None, ai: AI, settings: dict) -> dict:
+    commit, sent = (known or {}).get("commit"), 0
     with tempfile.TemporaryDirectory() as temporary:
         folder = Path(temporary) / "project"
         try:
             clone(repository, github.token, folder)
             found, unfinished = scanners.scan(folder)
+            left_out = tuple(settings["skip"].get(repository["name"], ()))
+            found = [f for f in found if not (left_out and f.where.startswith(left_out))]
+            if repository["name"] in settings["fix"]:
+                names = [
+                    n for n in work.changed_files(folder, commit) if not (left_out and n.startswith(left_out))
+                ]
+                # Code of a private project is never shown to an AI service.
+                helper = ai if ai.services and not repository["private"] else None
+                outcome = work.improve(folder, found, names, helper)
+                sent = work.send(github, repository, outcome)
+                if outcome.ai_unavailable:
+                    unfinished.append("AI review")
+            if "AI review" not in unfinished:
+                commit = head(folder)
         except subprocess.SubprocessError:
             found, unfinished = [], ["download"]
     same_push = known and known["pushed_at"] == repository["pushed_at"]
     return {
         "name": repository["name"],
         "pushed_at": repository["pushed_at"],
+        "commit": commit,
+        "sent": sent,
         "findings": [f.as_dict() for f in found],
         "unfinished": unfinished,
         "tries": (known["tries"] if same_push else 0) + 1 if unfinished else 0,
@@ -87,6 +111,7 @@ def main(arguments: list[str]) -> int:
     everything = "--all" in arguments
     settings = tomllib.loads(Path("settings.toml").read_text())
     # Taken out of the environment, so the scanners never see it.
+    ai = AI()
     github = GitHub(os.environ.pop("CARETAKER_TOKEN"))
     reports = f"{os.environ['GITHUB_REPOSITORY_OWNER']}/{settings['reports']}"
 
@@ -113,7 +138,7 @@ def main(arguments: list[str]) -> int:
         del state["projects"][key]
     for number, project in enumerate(todo, 1):
         key = str(project["id"])
-        state["projects"][key] = check(project, github, state["projects"].get(key))
+        state["projects"][key] = check(project, github, state["projects"].get(key), ai, settings)
         print(f"Checked {number} of {len(todo)}")
 
     for key, project in state["projects"].items():

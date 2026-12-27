@@ -1,0 +1,19 @@
+[[problem]]
+file = "requirements.txt"
+what = "PyYAML 5.3 has a known security flaw"
+
+[[problem]]
+file = "orders.py"
+what = "find_orders builds its SQL from the customer's name, so a name can change the query"
+
+[[problem]]
+file = "prices.py"
+what = "average_price crashes when there are no prices"
+
+[[problem]]
+file = "prices.py"
+what = "bulk_discount gives no discount for exactly 10 items, although the rule says 10 or more"
+
+[[problem]]
+file = "settings.py"
+what = "load_settings uses yaml.load with an unsafe loader, so a settings file can run code"

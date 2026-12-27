@@ -2,6 +2,7 @@
 
 import base64
 from datetime import UTC, datetime
+from urllib.parse import quote
 
 import httpx
 
@@ -57,9 +58,15 @@ class GitHub:
         runs = response.json()["workflow_runs"]
         return runs[0]["conclusion"] if runs else None
 
-    def read_file(self, full_name: str, path: str) -> tuple[str | None, str | None]:
+    def post(self, path: str, body: dict, exists_ok: bool = False) -> None:
+        response = self.request("POST", path, json=body)
+        if not (exists_ok and response.status_code == 422):
+            response.raise_for_status()
+
+    def read_file(self, full_name: str, path: str, branch: str = "") -> tuple[str | None, str | None]:
         """Return a file's text and its version, or (None, None) if it does not exist."""
-        response = self.request("GET", f"/repos/{full_name}/contents/{path}")
+        params = {"ref": branch} if branch else {}
+        response = self.request("GET", f"/repos/{full_name}/contents/{quote(path)}", params=params)
         if response.status_code == 404:
             return None, None
         response.raise_for_status()
@@ -69,11 +76,13 @@ class GitHub:
             return base64.b64decode(blob["content"]).decode(), body["sha"]
         return base64.b64decode(body["content"]).decode(), body["sha"]
 
-    def write_file(self, full_name: str, path: str, text: str, message: str) -> None:
-        old, version = self.read_file(full_name, path)
+    def write_file(self, full_name: str, path: str, text: str, message: str, branch: str = "") -> None:
+        old, version = self.read_file(full_name, path, branch)
         if old == text:
             return
         body = {"message": message, "content": base64.b64encode(text.encode()).decode()}
+        if branch:
+            body["branch"] = branch
         if version:
             body["sha"] = version
-        self.request("PUT", f"/repos/{full_name}/contents/{path}", json=body).raise_for_status()
+        self.request("PUT", f"/repos/{full_name}/contents/{quote(path)}", json=body).raise_for_status()

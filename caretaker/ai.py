@@ -1,0 +1,77 @@
+"""Asks a free AI model. Tries each service in turn, and moves on when one is full, broken or gone."""
+
+import json
+import os
+
+import httpx
+
+# From first choice to last. The first model a service still offers is used.
+SERVICES = [
+    {
+        "name": "Groq",
+        "key": "GROQ_API_KEY",
+        "url": "https://api.groq.com/openai/v1",
+        "models": ["openai/gpt-oss-120b", "qwen/qwen3.8-27b", "openai/gpt-oss-20b"],
+    },
+    {
+        "name": "OpenRouter",
+        "key": "OPENROUTER_API_KEY",
+        "url": "https://openrouter.ai/api/v1",
+        "models": ["openrouter/free"],
+    },
+]
+
+
+class NoModel(Exception):
+    """No AI service could answer."""
+
+
+class AI:
+    def __init__(self, transport: httpx.BaseTransport | None = None):
+        # A model on this computer can need many minutes for one answer.
+        self.client = httpx.Client(timeout=3600 if "LOCAL_AI_URL" in os.environ else 120, transport=transport)
+        self.used: str | None = None
+        self.services = [
+            s | {"token": os.environ.pop(s["key"])} for s in SERVICES if os.environ.get(s["key"])
+        ]
+        if local := os.environ.get("LOCAL_AI_URL"):  # such as Ollama: http://127.0.0.1:11434/v1
+            self.services.append({"name": "Local model", "url": local, "models": [], "token": "local"})
+
+    def request(self, service: dict, method: str, path: str, **kwargs) -> dict:
+        headers = {"Authorization": f"Bearer {service['token']}"}
+        response = self.client.request(method, service["url"] + path, headers=headers, **kwargs)
+        response.raise_for_status()
+        return response.json()
+
+    def model(self, service: dict) -> str:
+        if "model" not in service:
+            offered = [m["id"] for m in self.request(service, "GET", "/models")["data"]]
+            wanted = [m for m in service["models"] if m in offered] or ([] if service["models"] else offered)
+            if not wanted:
+                raise ValueError("none of the chosen models is offered")
+            service["model"] = wanted[0]
+        return service["model"]
+
+    def ask(self, instructions: str, question: str) -> dict:
+        """Return the model's answer, which must be one JSON object."""
+        for service in list(self.services):
+            try:
+                body = {
+                    "model": self.model(service),
+                    "temperature": 0,
+                    "messages": [
+                        {"role": "system", "content": instructions},
+                        {"role": "user", "content": question},
+                    ],
+                    "response_format": {"type": "json_object"},
+                }
+                answer = self.request(service, "POST", "/chat/completions", json=body)
+                text = answer["choices"][0]["message"]["content"] or ""
+                result = json.loads(text[text.index("{") : text.rindex("}") + 1])
+                self.used = f"{service['name']}, {body['model']}"
+                return result
+            except httpx.HTTPError:
+                self.services.remove(service)  # full or down: don't ask it again in this run
+            except (ValueError, KeyError, IndexError, TypeError):
+                continue  # an answer that can't be read: the next service gets the question
+        raise NoModel
