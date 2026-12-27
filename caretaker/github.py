@@ -3,6 +3,7 @@
 import base64
 import os
 import subprocess
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import quote
@@ -118,12 +119,18 @@ class GitHub:
         return base64.b64decode(body["content"]).decode(), body["sha"]
 
     def write_file(self, full_name: str, path: str, text: str, message: str, branch: str = "") -> None:
-        old, version = self.read_file(full_name, path, branch)
-        if old == text:
-            return
-        body = {"message": message, "content": base64.b64encode(text.encode()).decode()}
-        if branch:
-            body["branch"] = branch
-        if version:
-            body["sha"] = version
-        self.request("PUT", f"/repos/{full_name}/contents/{quote(path)}", json=body).raise_for_status()
+        # Right after a save, GitHub can still hand out the version before it, and then refuses the next one.
+        for wait in (1, 2, 4, 8, 0):
+            old, version = self.read_file(full_name, path, branch)
+            if old == text:
+                return
+            body = {"message": message, "content": base64.b64encode(text.encode()).decode()}
+            if branch:
+                body["branch"] = branch
+            if version:
+                body["sha"] = version
+            response = self.request("PUT", f"/repos/{full_name}/contents/{quote(path)}", json=body)
+            if response.status_code != 409 or not wait:
+                break
+            time.sleep(wait)
+        response.raise_for_status()

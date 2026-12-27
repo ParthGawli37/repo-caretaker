@@ -297,3 +297,27 @@ def test_leaves_out_built_copies_but_not_keys_in_them(monkeypatch, tmp_path):
     monkeypatch.setattr(scanners, "keys", lambda _: [scanners.Finding("key", "high", copy, "b", "")])
     monkeypatch.setattr(scanners, "code", lambda _: [])
     assert [f.title for f in scanners.scan(tmp_path)[0]] == ["b"]
+
+
+def test_saves_again_when_github_still_knows_an_older_version(monkeypatch):
+    monkeypatch.setattr("caretaker.github.time.sleep", lambda _: None)
+    fake, refused = FakeGitHub([]), []
+
+    def answer(request):
+        if request.method == "PUT" and len(refused) < 2:
+            refused.append(request)
+            return httpx.Response(409)
+        return fake(request)
+
+    GitHub("t", httpx.MockTransport(answer)).write_file("me/reports", "state.json", "{}", "Save")
+    assert fake.files["state.json"] == "{}"
+
+
+def test_gives_up_when_github_keeps_refusing(monkeypatch):
+    monkeypatch.setattr("caretaker.github.time.sleep", lambda _: None)
+
+    def answer(request):
+        return httpx.Response(409 if request.method == "PUT" else 404)
+
+    with pytest.raises(httpx.HTTPStatusError):
+        GitHub("t", httpx.MockTransport(answer)).write_file("me/reports", "state.json", "{}", "Save")
