@@ -69,6 +69,7 @@ def head(folder: Path) -> str | None:
 
 def check(repository: dict, github: GitHub, known: dict | None, ai: AI, settings: dict) -> dict:
     commit, sent = (known or {}).get("commit"), 0
+    dropped = (known or {}).get("dropped", [])
     with tempfile.TemporaryDirectory() as temporary:
         folder = Path(temporary) / "project"
         try:
@@ -84,6 +85,10 @@ def check(repository: dict, github: GitHub, known: dict | None, ai: AI, settings
                 helper = ai if ai.services and not repository["private"] else None
                 outcome = work.improve(folder, found, names, helper)
                 sent = work.send(github, repository, outcome)
+                dropped = [
+                    {"title": f.title, "why": f.why, "reason": reason, "output": f.failure[-1500:]}
+                    for f, reason in outcome.dropped
+                ]
                 if outcome.ai_unavailable:
                     unfinished.append("AI review")
             if "AI review" not in unfinished:
@@ -96,6 +101,7 @@ def check(repository: dict, github: GitHub, known: dict | None, ai: AI, settings
         "pushed_at": repository["pushed_at"],
         "commit": commit,
         "sent": sent,
+        "dropped": dropped,
         "findings": [f.as_dict() for f in found],
         "unfinished": unfinished,
         "tries": (known["tries"] if same_push else 0) + 1 if unfinished else 0,

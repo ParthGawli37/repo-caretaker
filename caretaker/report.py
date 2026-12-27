@@ -30,6 +30,32 @@ def cell(text: str) -> str:
     return text.replace("|", "\\|").replace("<", "&lt;").replace("@", "@\u200b")
 
 
+def grouped(findings: list[dict]) -> list[dict]:
+    """Make one row for each library, and one for the same problem in one file."""
+    groups: dict[tuple, list[dict]] = {}
+    for f in findings:
+        place, what = f["where"], f["title"]
+        if f["kind"] == "library":
+            what = what.split(" has a known flaw")[0]
+        elif f["kind"] == "code":
+            place = place.rsplit(":", 1)[0]
+        groups.setdefault((f["kind"], place, what), []).append(f)
+    rows = []
+    for (kind, place, what), same in groups.items():
+        row = min(same, key=lambda f: ORDER[f["severity"]]).copy()
+        if kind == "library" and len(same) > 1:
+            row["title"] = f"{what} has {len(same)} known flaws"
+            unfixed = sum(not f["advice"].startswith("Fixed in ") for f in same)
+            row["advice"] = "Update to the newest version" + (
+                f" ({unfixed} not fixed yet)" if unfixed else ""
+            )
+        elif kind == "code" and len(same) > 1:
+            lines = sorted({int(f["where"].rsplit(":", 1)[1]) for f in same})
+            row["where"] = f"{place}, lines {', '.join(map(str, lines))}"
+        rows.append(row)
+    return sorted(rows, key=lambda f: (ORDER[f["severity"]], f["kind"], f["where"]))
+
+
 def details(project: dict) -> str:
     lines = [f"## {project['name']}", ""]
     if project["unfinished"]:
@@ -39,9 +65,13 @@ def details(project: dict) -> str:
         ]
     if project["findings"]:
         lines += ["| Level | Type | Where | Problem | What to do |", "| --- | --- | --- | --- | --- |"]
-        for f in sorted(project["findings"], key=lambda f: (ORDER[f["severity"]], f["kind"], f["where"])):
+        for f in grouped(project["findings"]):
             row = (f["severity"].capitalize(), NAMES[f["kind"]], f["where"], f["title"], f["advice"])
             lines.append(f"| {' | '.join(cell(part) for part in row)} |")
+        lines.append("")
+    if project.get("dropped"):
+        lines += ["Fixes I tried and threw away:", ""]
+        lines += [f"- **{cell(d['title'])}:** {cell(d['reason'])}" for d in project["dropped"]]
         lines.append("")
     return "\n".join(lines)
 
@@ -83,9 +113,10 @@ def page(
     ]
     results = {"success": "Pass", "failure": "Fail", None: "None"}
     for p in projects:
-        count = [sum(f["severity"] == s for f in p["findings"]) for s in ORDER]
+        rows = grouped(p["findings"])
+        count = [sum(f["severity"] == s for f in rows) for s in ORDER]
         tests = results.get(p["tests"], "Did not finish")
         lines.append(f"| {p['name']} | {status(p)} | {count[0]} | {count[1]} | {count[2]} | {tests} |")
     lines.append("")
-    lines += [details(p) for p in projects if p["findings"] or p["unfinished"]]
+    lines += [details(p) for p in projects if p["findings"] or p["unfinished"] or p.get("dropped")]
     return "\n".join(lines).rstrip() + "\n"

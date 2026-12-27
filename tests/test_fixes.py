@@ -5,7 +5,7 @@ import httpx
 import pytest
 from test_caretaker import FakeGitHub, repository
 
-from caretaker import fixes, prove, work
+from caretaker import fixes, locks, prove, work
 from caretaker.ai import AI, NoModel
 from caretaker.github import GitHub
 from caretaker.scanners import Finding
@@ -251,3 +251,49 @@ def test_sends_at_most_three_and_never_repeats_one():
     github = GitHub("t", httpx.MockTransport(fake))
     assert work.send(github, repository(1, "alpha"), outcome("One", "Two", "Three")) == 1
     assert fake.posted[-1][1]["title"] == "Two"
+
+
+LOCK = '[[package]]\nname = "pillow"\nversion = "{}"\n\n[[package]]\nname = "h2"\nversion = "4.4.0"\n'
+
+
+def lock_flaw(name):
+    return Finding("library", "high", "uv.lock", f"{name} has a known flaw (X)", "Fixed in 13.0.0")
+
+
+def test_updates_all_libraries_of_uv_lock_together(monkeypatch, tmp_path):
+    (tmp_path / "uv.lock").write_text(LOCK.format("12.3.0"))
+    asked = []
+
+    def attempt(folder, files, commands, keep):
+        asked.extend(commands)
+        return [True], LOCK.format("13.0.0")
+
+    monkeypatch.setattr(prove, "attempt", attempt)
+    fix = locks.lock_fix(
+        tmp_path, [lock_flaw("pillow 12.3.0"), lock_flaw("pillow 12.3.0"), lock_flaw("h2 4.4.0")]
+    )
+    assert "--upgrade-package h2 --upgrade-package pillow" in asked[0]
+    assert "pillow from 12.3.0 to 13.0.0" in fix.why and "h2" not in fix.why and "2 known" in fix.why
+    assert work.branch(fix).startswith("caretaker/libraries-")
+    monkeypatch.setattr(prove, "attempt", lambda *_, **__: ([False], ""))
+    assert locks.lock_fix(tmp_path, [lock_flaw("pillow 12.3.0")]) is None
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "builds", "good", "words"),
+    [
+        (True, False, True, False, "breaks the project"),
+        (False, False, True, True, "already fail here without this change"),
+        (False, False, False, False, "already fails without"),
+    ],
+)
+def test_judges_a_library_update_when_tests_fail(monkeypatch, tmp_path, before, after, builds, good, words):
+    monkeypatch.setattr(prove, "tool", lambda _: prove.Tool("x", "", "test", "build", None))
+
+    def attempt(_, files, commands):
+        works = builds if "build" in commands else after if files else before
+        return [True, works], ""
+
+    monkeypatch.setattr(prove, "attempt", attempt)
+    result, reason = prove.prove(tmp_path, fixes.Fix("t", "w", "library", {"pom.xml": "new"}))
+    assert result is good and words in reason

@@ -269,3 +269,30 @@ def test_the_real_scanners_find_planted_problems(tmp_path):
         f.kind == "library" and "pyyaml 5.3" in f.title.lower() and "Fixed in" in f.advice for f in found
     )
     assert any(f.kind == "code" and f.where.startswith("app.py:") for f in found)
+
+
+def test_makes_one_row_for_each_library_and_repeated_problem():
+    def flaw(kind, severity, where, title, advice="Fixed in 2"):
+        return {"kind": kind, "severity": severity, "where": where, "title": title, "advice": advice}
+
+    rows = report.grouped(
+        [
+            flaw("library", "medium", "uv.lock", "a 1 has a known flaw (X)", "No fixed version is out yet"),
+            flaw("library", "high", "uv.lock", "a 1 has a known flaw (Y)"),
+            flaw("code", "medium", "ci.yml:9", "old tag"),
+            flaw("code", "medium", "ci.yml:10", "old tag"),
+        ]
+    )
+    assert [(r["severity"], r["where"], r["title"]) for r in rows] == [
+        ("high", "uv.lock", "a 1 has 2 known flaws"),
+        ("medium", "ci.yml, lines 9, 10", "old tag"),
+    ]
+    assert "1 not fixed yet" in rows[0]["advice"]
+
+
+def test_leaves_out_built_copies_but_not_keys_in_them(monkeypatch, tmp_path):
+    copy = "target/classes/pom.xml"
+    monkeypatch.setattr(scanners, "libraries", lambda _: [scanners.Finding("library", "high", copy, "a", "")])
+    monkeypatch.setattr(scanners, "keys", lambda _: [scanners.Finding("key", "high", copy, "b", "")])
+    monkeypatch.setattr(scanners, "code", lambda _: [])
+    assert [f.title for f in scanners.scan(tmp_path)[0]] == ["b"]

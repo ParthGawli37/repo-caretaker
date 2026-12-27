@@ -21,7 +21,8 @@ last time it was awake. If that time is more than 3 hours old, it has stopped. *
 ## How it fixes a problem
 
 1. **Libraries:** it moves a library with a known flaw to the nearest safe version, or to the newest
-   one if that breaks a Python project. This needs no AI.
+   one if that breaks a Python project. This needs no AI. It knows
+   `requirements.txt`, `pom.xml` and `uv.lock`.
 2. **Code:** a free AI model reads the changed files, names real bugs and security holes, and writes a small change
    and a new test for each. It tries Groq first, then OpenRouter, then NVIDIA. It reads at most 10 files of a project per check.
 3. **Proof:** the new test must fail on the old code and pass on the new code, and all other tests must still pass.
@@ -80,6 +81,7 @@ uv run ruff check .
 | `caretaker/scanners.py` | Runs the scanners and reads their results |
 | `caretaker/ai.py` | Asks a free AI model, and the next one if the first is full |
 | `caretaker/fixes.py` | Turns problems into small changes |
+| `caretaker/locks.py` | Updates the libraries in `uv.lock` |
 | `caretaker/prove.py` | Runs the tests before and after a change |
 | `caretaker/work.py` | Puts these steps together and opens pull requests |
 | `caretaker/report.py` | Writes the status page |

@@ -40,6 +40,7 @@ class Fix:
     test: tuple[str, str] | None = None  # path and text of a new test
     found_by: str = ""
     other: "Fix | None" = None  # tried if this one breaks the project
+    key: str = ""  # names the branch, if the title is not enough to tell two fixes apart
     question: str = ""  # what the AI was asked
     failure: str = ""  # why the proof failed, for the second try
 

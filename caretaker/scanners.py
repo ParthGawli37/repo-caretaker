@@ -6,6 +6,11 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 
 TIMEOUT = 600
+BUILT = {"target", "node_modules", ".venv", "dist", "build"}  # copies that a build made
+FALSE_ALARMS = (
+    "python36-compatibility",
+    "python37-compatibility",
+)  # about Python versions that are long gone
 
 
 @dataclass(frozen=True)
@@ -143,6 +148,8 @@ def read_code(report: dict, folder: Path) -> list[Finding]:
         extra = result["extra"]
         if extra.get("metadata", {}).get("confidence") == "LOW":
             continue  # mostly false alarms
+        if any(name in result["check_id"] for name in FALSE_ALARMS):
+            continue
         path = Path(result["path"])
         name = path.relative_to(folder) if path.is_relative_to(folder) else path
         found.append(
@@ -165,4 +172,5 @@ def scan(folder: Path) -> tuple[list[Finding], list[str]]:
             found += check(folder)
         except (ScanFailed, ValueError, KeyError):
             unfinished.append(name)
+    found = [f for f in found if f.kind == "key" or not BUILT.intersection(Path(f.where).parts[:-1])]
     return found, unfinished

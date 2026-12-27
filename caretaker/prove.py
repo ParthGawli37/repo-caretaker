@@ -31,17 +31,32 @@ def has_tests(folder: Path, *patterns: str) -> bool:
     return any(".git" not in p.parts for pattern in patterns for p in folder.rglob(pattern))
 
 
-def python_project(file: Path) -> str:
-    """Return what pip must install: the project and the libraries that its tests need."""
+def wanted_names(file: Path) -> tuple[list[str], list[str]]:
+    """Return the extras and the groups that hold the libraries for the tests."""
     try:
         settings = tomllib.loads(file.read_text())
     except (tomllib.TOMLDecodeError, UnicodeDecodeError):
-        return " ."
+        return [], []
     names = ("dev", "test", "tests")
     extras = [n for n in names if n in settings.get("project", {}).get("optional-dependencies", {})]
-    groups = [n for n in names if n in settings.get("dependency-groups", {})]
+    return extras, [n for n in names if n in settings.get("dependency-groups", {})]
+
+
+def python_project(file: Path) -> str:
+    """Return what pip must install: the project and the libraries that its tests need."""
+    extras, groups = wanted_names(file)
     project = f" '.[{','.join(extras)}]'" if extras else " ."
-    return (project if "project" in settings else "") + "".join(f" --group {n}" for n in groups)
+    return project + "".join(f" --group {n}" for n in groups)
+
+
+def uv_project(folder: Path, place: str, tested: bool) -> Tool:
+    """Install exactly what uv.lock says, so an update of that file is really tested."""
+    extras, groups = wanted_names(folder / "pyproject.toml")
+    chosen = "".join(f" --extra {n}" for n in extras) + "".join(f" --group {n}" for n in groups)
+    uv = "../venv/bin/uv"
+    prepare = f"python3 -m venv ../venv && ../venv/bin/pip install -q uv && {uv} sync -q --locked{chosen}"
+    test = f"{uv} run --no-sync python -m pytest -q" if tested else ""
+    return Tool("pytest", prepare, test, f"{uv} run --no-sync python -m compileall -q .", place)
 
 
 def tool(folder: Path) -> Tool | None:
@@ -54,17 +69,16 @@ def tool(folder: Path) -> Tool | None:
         or (folder / "pyproject.toml").exists()
         or [*folder.glob("*.py")]
     ):
+        place = "tests/test_caretaker_{n}.py" if (folder / "tests").is_dir() else "test_caretaker_{n}.py"
+        tested = has_tests(folder, "test_*.py", "*_test.py")
+        if (folder / "uv.lock").exists() and (folder / "pyproject.toml").exists():
+            return uv_project(folder, place, tested)
         prepare = "python3 -m venv ../venv && . ../venv/bin/activate && pip install -q pytest"
         if (folder / "requirements.txt").exists():
             prepare += " -r requirements.txt"
         elif (folder / "pyproject.toml").exists():
             prepare += python_project(folder / "pyproject.toml")
-        place = "tests/test_caretaker_{n}.py" if (folder / "tests").is_dir() else "test_caretaker_{n}.py"
-        test = (
-            ". ../venv/bin/activate && python -m pytest -q"
-            if has_tests(folder, "test_*.py", "*_test.py")
-            else ""
-        )
+        test = ". ../venv/bin/activate && python -m pytest -q" if tested else ""
         return Tool("pytest", prepare, test, "python3 -m compileall -q .", place)
     if (folder / "package.json").exists():
         install = "npm ci" if (folder / "package-lock.json").exists() else "npm install"
@@ -73,7 +87,7 @@ def tool(folder: Path) -> Tool | None:
     return None
 
 
-def run(command: str, folder: Path) -> tuple[bool, str]:
+def run(command: str, folder: Path, keep: int | None = 2000) -> tuple[bool, str]:
     """Return whether the command worked, and the end of what it printed."""
     environment = {"PATH": os.environ["PATH"], "HOME": str(folder.parent), "LANG": "C.UTF-8", "CI": "true"}
     for name in ("JAVA_HOME", "HTTPS_PROXY", "SSL_CERT_FILE", "PIP_CERT", "JAVA_TOOL_OPTIONS"):
@@ -106,7 +120,7 @@ def run(command: str, folder: Path) -> tuple[bool, str]:
             timeout=TIMEOUT,
             stdin=subprocess.DEVNULL,
         )
-        return done.returncode == 0, done.stdout.decode(errors="replace")[-2000:]
+        return done.returncode == 0, done.stdout.decode(errors="replace")[-(keep or 0) :]
     except subprocess.TimeoutExpired:
         return False, "It took too long."
     finally:
@@ -114,7 +128,9 @@ def run(command: str, folder: Path) -> tuple[bool, str]:
             subprocess.run(["sudo", "-n", "pkill", "-KILL", "-u", user], capture_output=True)  # noqa: S603, S607
 
 
-def attempt(project: Path, files: dict[str, str], commands: list[str]) -> tuple[list[bool], str]:
+def attempt(
+    project: Path, files: dict[str, str], commands: list[str], keep: int | None = 2000
+) -> tuple[list[bool], str]:
     """Run commands in a fresh copy of the project with some files replaced, until one fails."""
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temporary:
         folder = Path(temporary) / "project"
@@ -130,7 +146,7 @@ def attempt(project: Path, files: dict[str, str], commands: list[str]) -> tuple[
         results, output = [], ""
         try:
             for command in commands:
-                worked, output = run(command, folder) if command else (True, "")
+                worked, output = run(command, folder, keep) if command else (True, "")
                 results.append(worked)
                 if not worked:
                     break
@@ -169,10 +185,18 @@ def prove(project: Path, fix: Fix) -> tuple[bool, str]:
         return False, "there is no test that proves the problem"
 
     command = kit.test or kit.build
-    before = all(attempt(project, {}, [kit.prepare, command])[0])
-    after = all(attempt(project, fix.files, [kit.prepare, command])[0])
-    if not after:
-        return False, "it breaks the project" if before else "the project already fails without the change"
-    if kit.test:
-        return True, "All tests pass with the change." + ("" if before else " They failed before it.")
-    return True, "This project has no tests. I only checked that it still builds."
+    results, output = attempt(project, fix.files, [kit.prepare, command])
+    if all(results):
+        if kit.test:
+            return True, "All tests pass with the change."
+        return True, "This project has no tests. I only checked that it still builds."
+    fix.failure = output
+    if all(attempt(project, {}, [kit.prepare, command])[0]):
+        return False, "it breaks the project"
+    # The tests may need a website or a key that is not there, so they can't judge this change.
+    if kit.test and all(attempt(project, fix.files, [kit.prepare, kit.build])[0]):
+        return (
+            True,
+            "The project's tests already fail here without this change. I only checked that it builds.",
+        )
+    return False, "the project already fails without the change"

@@ -5,7 +5,7 @@ import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from caretaker import fixes, prove
+from caretaker import fixes, locks, prove
 from caretaker.ai import AI, NoModel
 from caretaker.fixes import Fix
 from caretaker.github import GitHub
@@ -40,6 +40,8 @@ def changed_files(folder: Path, since: str | None) -> list[str]:
 def improve(folder: Path, findings: list[Finding], names: list[str], ai: AI | None) -> Outcome:
     outcome = Outcome()
     proposals = fixes.library_fixes(folder, findings)
+    if fix := locks.lock_fix(folder, findings):
+        proposals.append(fix)
     if ai:
         kit = prove.tool(folder)
 
@@ -92,7 +94,7 @@ def description(fix: Fix, proof: str) -> str:
 
 
 def branch(fix: Fix) -> str:
-    return "caretaker/" + re.sub(r"[^a-z0-9]+", "-", fix.title.lower()).strip("-")[:60]
+    return "caretaker/" + re.sub(r"[^a-z0-9]+", "-", (fix.key or fix.title).lower()).strip("-")[:60]
 
 
 def send(github: GitHub, repository: dict, outcome: Outcome) -> int:
