@@ -137,9 +137,12 @@ def page(
         "| Norn | Job | Last work |",
         "| --- | --- | --- |",
     ]
+    unread = sum(len(p.get("unread", [])) for p in projects)
     for key, (name, job, _) in NORNS.items():
         last = state.get("norns", {}).get(key)
         did = f"{local(datetime.fromisoformat(last['when']))}: {last['did']}" if last else "Nothing yet"
+        if key == "verdandi" and unread:
+            did += f". {count(unread, 'file')} still to read"
         lines.append(f"| {'🔵 ' if progress and progress[0] == key else ''}{name} | {job} | {did} |")
     lines.append("")
     if token_expires and token_expires - now < timedelta(days=14):
@@ -159,9 +162,9 @@ def page(
     results = {"success": "Pass", "failure": "Fail", None: "None"}
     for p in projects:
         rows = grouped(p["findings"])
-        count = [sum(f["severity"] == s for f in rows) for s in ORDER]
+        levels = [sum(f["severity"] == s for f in rows) for s in ORDER]
         tests = results.get(p["tests"], "Did not finish")
-        lines.append(f"| {p['name']} | {status(p)} | {count[0]} | {count[1]} | {count[2]} | {tests} |")
+        lines.append(f"| {p['name']} | {status(p)} | {levels[0]} | {levels[1]} | {levels[2]} | {tests} |")
     lines.append("")
     lines += [details(p) for p in projects if p["findings"] or p["unfinished"]]
     return "\n".join(lines).rstrip() + "\n"

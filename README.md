@@ -26,7 +26,8 @@ The agent is three separate jobs, named after the Norns of Norse myth. Each has 
 1. **Libraries:** Verdandi moves a library with a known flaw to a safe version. This needs no AI. She knows
    `requirements.txt`, `pom.xml` and `uv.lock`.
 2. **Code:** a free AI model reads the changed files, names real bugs and security holes, and writes a small change and
-   a new test for each. She asks Groq first, then OpenRouter, then NVIDIA, and reads at most 10 files per change.
+   a new test for each. She asks Groq first, then OpenRouter, then NVIDIA, and reads
+   at most 15 files on each run. The rest waits in line. When every service is full, she tries again after 6 hours.
 3. **Proof:** Skuld runs the new test on the old code, where it must fail, and on the new code, where it and all other
    tests must pass. A rejected fix goes back to Verdandi once, with the reason. After that it is thrown away.
    New tests are written for Python projects only, for now.

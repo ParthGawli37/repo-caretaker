@@ -39,7 +39,8 @@ def check(repository: dict, github: GitHub, known: dict | None, settings: dict) 
     left_out = tuple(settings["skip"].get(repository["name"], ()))
     found = [f for f in found if not (left_out and f.where.startswith(left_out))]
     same_push = known and known["pushed_at"] == repository["pushed_at"]
-    return {
+    kept = {k: known[k] for k in ("unread", "ai_after") if known and k in known}
+    return kept | {
         "name": repository["name"],
         "full_name": repository["full_name"],
         "clone_url": repository["clone_url"],
@@ -48,7 +49,6 @@ def check(repository: dict, github: GitHub, known: dict | None, settings: dict) 
         "pushed_at": repository["pushed_at"],
         "commit": (known or {}).get("commit"),  # up to here Verdandi has read the code
         "for_verdandi": repository["name"] in settings["fix"] and "download" not in unfinished,
-        "ai_tries": 0,
         "findings": [f.as_dict() for f in found],
         "unfinished": unfinished,
         "tries": (known["tries"] if same_push else 0) + 1 if unfinished else 0,

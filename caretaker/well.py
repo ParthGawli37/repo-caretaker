@@ -26,6 +26,11 @@ FOR_SKULD = {"written", "proven", "waiting"}
 KEPT = 200  # finished fixes to remember
 
 
+def ready(project: dict) -> bool:
+    """Say whether Verdandi can work on a project now. When every AI service was full, she waits a while."""
+    return bool(project.get("for_verdandi")) and project.get("ai_after", "") < datetime.now(UTC).isoformat()
+
+
 class Well:
     def __init__(self, github: GitHub, settings: dict):
         self.github, self.settings = github, settings
@@ -42,7 +47,7 @@ class Well:
     def projects(self) -> dict[str, dict]:
         return self.state["projects"]
 
-    def add(self, project: str, fix: Fix, commit: str | None, since: str | None) -> None:
+    def add(self, project: str, fix: Fix, commit: str | None) -> None:
         self.fixes.append(
             {
                 "project": project,
@@ -50,7 +55,6 @@ class Well:
                 "reason": "",
                 "tries": 0,
                 "commit": commit,
-                "since": since,
                 "url": None,
                 "fix": fix.as_dict(),
             }
@@ -62,7 +66,7 @@ class Well:
             record["fix"].update(files={}, test=None, other=None, question="")
 
     def for_verdandi(self) -> int:
-        waiting = sum(bool(p.get("for_verdandi")) for p in self.projects.values())
+        waiting = sum(ready(p) for p in self.projects.values())
         return waiting + sum(r["status"] == "back" for r in self.fixes)
 
     def for_skuld(self) -> int:

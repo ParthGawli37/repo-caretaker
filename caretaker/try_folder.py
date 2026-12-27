@@ -32,9 +32,9 @@ def main(source: str, output: str) -> int:
 
         ai = AI()
         helper = ai if ai.services else None
-        written, complete = verdandi.write(folder, findings, verdandi.changed_files(folder, None), helper)
+        written, unread, _ = verdandi.write(folder, findings, verdandi.changed_files(folder, None), helper)
         print(f"\nVERDANDI wrote {len(written)} fixes")
-        if not helper or not complete:
+        if not helper or unread:
             print("  No AI model answered, so the code review is missing or not complete")
 
         number = 0

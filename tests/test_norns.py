@@ -200,6 +200,28 @@ def test_tests_again_when_the_project_changed(world, project):
     assert run(world, "skuld")[0][0]["status"] == "merged" and len(world.pulls) == 1
 
 
+def test_reads_a_big_project_a_few_files_at_a_time(world, monkeypatch):
+    monkeypatch.setattr(verdandi, "MAX_FILES", 1)
+    run(world, "urd", "verdandi")
+    project = json.loads(world.files["state.json"])["projects"]["1"]
+    assert project["unread"] == ["prices.py"] and project["for_verdandi"]
+    assert "1 file still to read" in world.files["README.md"]
+    records, asked = run(world, "verdandi", answers=[found()])
+    project = json.loads(world.files["state.json"])["projects"]["1"]
+    assert len(asked) == 1 and len(records) == 1 and project["unread"] == [] and not project["for_verdandi"]
+
+
+def test_waits_and_forgets_nothing_when_every_ai_service_is_full(world):
+    run(world, "urd")
+    github = GitHub("t", httpx.MockTransport(world))
+    well = Well(github, SETTINGS)
+    os.environ["GROQ_API_KEY"] = "one"
+    verdandi.work(github, well, AI(service({"api.groq.com": lambda _: httpx.Response(429)}, [])))
+    [project] = json.loads(world.files["state.json"])["projects"].values()
+    assert project["unread"] == ["orders.py", "prices.py"] and project["for_verdandi"]
+    assert Well(github, SETTINGS).for_verdandi() == 0
+
+
 def test_never_shows_private_code_to_an_ai(world):
     world.repositories[0]["private"] = True
     records, asked = run(world, "urd", "verdandi", answers=[found()])

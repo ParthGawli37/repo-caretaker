@@ -108,9 +108,9 @@ def judge(github: GitHub, well: Well, key: str, record: dict, folder: Path) -> N
             if record["url"]:
                 well.mark(record, "yours", "the same file changed in the project")
                 return
-            # Written for old code: Verdandi reads the same changes again.
+            # Written for old code: Verdandi reads the file again.
             well.mark(record, "thrown", "the project changed in the meantime")
-            project.update(for_verdandi=True, commit=record["since"])
+            project.update(for_verdandi=True, unread=[*project.get("unread", []), *fix.files])
             return
     owner = project["full_name"].split("/")[0]
     if not record["url"]:
