@@ -10,7 +10,7 @@ import httpx
 import pytest
 
 from caretaker import __main__ as app
-from caretaker import report, scanners, urd
+from caretaker import checks, report, scanners, urd
 from caretaker.github import GitHub
 
 NOW = datetime(2026, 12, 27, 9, tzinfo=UTC)
@@ -52,6 +52,9 @@ class FakeGitHub:
             if request.method == "PUT":
                 self.files[name] = base64.b64decode(json.loads(request.content)["content"]).decode()
                 return self.answer({})
+            if request.method == "DELETE":
+                del self.files[name]
+                return self.answer({})
             if name not in self.files:
                 return httpx.Response(404)
             text = base64.b64encode(self.files[name].encode()).decode()
@@ -72,6 +75,7 @@ def start(monkeypatch, capsys):
         monkeypatch.setattr(app, "GitHub", lambda token: GitHub(token, httpx.MockTransport(fake)))
         monkeypatch.setattr(urd, "clone", lambda *_: None)
         monkeypatch.setattr(scanners, "scan", lambda _: (list(found), list(unfinished)))
+        monkeypatch.setattr(checks, "everything", lambda _: ([], []))
         code = app.main(list(arguments))
         return code, capsys.readouterr().out
 
@@ -84,13 +88,13 @@ FLAW = scanners.Finding("library", "high", "pom.xml", "log4j 2.0 has a known fla
 def test_checks_new_projects_once_and_again_after_a_push(start):
     fake = FakeGitHub([repository(1, "alpha")])
     assert "1 to check" in start(fake, "urd", found=[FLAW])[1]
-    assert "| alpha | ⚠️ Needs you | 1 | 0 | 0 | None |" in fake.files["README.md"]
+    assert "| [alpha](projects/alpha.md) | ⚠️ Needs you | 1 | 0 | 0 | None |" in fake.files["README.md"]
     assert "0 to check" in start(fake, "urd")[1]
 
     fake.repositories = [repository(1, "alpha", pushed_at="2026-12-27T09:00:00Z"), repository(2, "beta")]
     assert "2 to check" in start(fake, "urd")[1]
-    assert "| alpha | ✅ OK |" in fake.files["README.md"]
-    assert "| beta | ✅ OK |" in fake.files["README.md"]
+    assert "| [alpha](projects/alpha.md) | ✅ OK |" in fake.files["README.md"]
+    assert "| [beta](projects/beta.md) | ✅ OK |" in fake.files["README.md"]
 
 
 def test_leaves_out_forks_archived_empty_and_its_own_reports(start):
@@ -118,7 +122,10 @@ def test_shows_how_far_a_scan_is_and_that_it_is_online(start):
         patch.setattr(GitHub, "write_file", watch)
         start(fake, "urd")
     assert "Urd is scanning: 0 of 2 projects done" in pages[0] and "Now working on **alpha**" in pages[0]
-    assert any("scanning: 1 of 2 projects done" in page and "| alpha |" in page for page in pages)
+    assert any(
+        "scanning: 1 of 2 projects done" in page and "| [alpha](projects/alpha.md) |" in page
+        for page in pages
+    )
     assert "Online, nothing running" in fake.files["README.md"]
 
 
@@ -130,7 +137,7 @@ def test_gives_a_sign_of_life_once_an_hour(start):
     assert fake.files["README.md"] == before
     fake.files["README.md"] = "<!-- seen 2026-01-01T00:00:00+00:00 -->\n"
     start(fake, "look")
-    assert "| alpha |" in fake.files["README.md"]
+    assert "| [alpha](projects/alpha.md) |" in fake.files["README.md"]
 
 
 def test_shows_the_time_in_my_time_zone():
@@ -154,7 +161,7 @@ def test_notices_tests_that_fail_without_a_push(start, tmp_path, monkeypatch):
     start(fake, "look")
     assert (tmp_path / "out").read_text().splitlines()[-1] == "urd=1"
     start(fake, "urd")
-    assert "| alpha | ❌ Tests fail |" in fake.files["README.md"]
+    assert "| [alpha](projects/alpha.md) | ❌ Tests fail |" in fake.files["README.md"]
 
 
 def test_an_unfinished_scan_is_never_shown_as_ok_and_is_tried_three_times(start):
@@ -321,3 +328,35 @@ def test_gives_up_when_github_keeps_refusing(monkeypatch):
 
     with pytest.raises(httpx.HTTPStatusError):
         GitHub("t", httpx.MockTransport(answer)).write_file("me/reports", "state.json", "{}", "Save")
+
+
+def test_each_project_has_its_own_page_that_goes_with_it(start):
+    fake = FakeGitHub([repository(1, "alpha"), repository(2, "beta")])
+    start(fake, "urd", found=[FLAW])
+    assert "log4j 2.0" in fake.files["projects/alpha.md"] and "log4j" not in fake.files["README.md"]
+    assert "**alpha**, 1 new serious problem found" in fake.files["README.md"]
+
+    fake.repositories = [repository(1, "gamma", pushed_at="2026-12-27T09:00:00Z")]
+    start(fake, "urd")
+    assert {n for n in fake.files if n.startswith("projects/")} == {"projects/gamma.md"}
+    assert "**gamma**, 1 serious problem solved" in fake.files["README.md"]
+
+
+def test_older_entries_move_to_the_file_of_their_month(start):
+    fake = FakeGitHub([repository(1, "alpha")])
+    start(fake, "urd")
+    state = json.loads(fake.files["state.json"])
+    now = datetime.now(UTC)
+    old = {"when": "2026-10-31T20:00:00+00:00", "project": "alpha", "text": "old news"}
+    state["log"] = [old, {"when": now.isoformat(), "project": "alpha", "text": "fresh news"}]
+    fake.files["state.json"] = json.dumps(state)
+    fake.files["README.md"] = "written long ago"
+    start(fake, "look")  # nothing changed, only the hourly sign of life
+    assert "01 November, 01:30: **alpha**, old news" in fake.files["history/2026-11.md"]
+    page = fake.files["README.md"]
+    assert "fresh news" in page and "old news" not in page
+    assert "[November 2026](history/2026-11.md)" in page
+
+    fake.files["state.json"] = json.dumps(state)  # as if the run was cut off before it saved
+    start(fake, "urd")
+    assert fake.files["history/2026-11.md"].count("old news") == 1

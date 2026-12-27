@@ -111,6 +111,8 @@ def project(tmp_path):
 def world(project, monkeypatch):
     monkeypatch.setenv("GITHUB_REPOSITORY_OWNER", "me")
     monkeypatch.setattr("caretaker.scanners.scan", lambda _: ([], []))
+    monkeypatch.setattr("caretaker.checks.everything", lambda _: ([], []))
+    monkeypatch.setattr("caretaker.starts.check", lambda _: [])
     return World(project)
 
 
@@ -154,7 +156,7 @@ def test_a_small_fix_goes_from_urd_to_a_merge(world):
     [record], _ = run(world, "skuld")
     assert record["status"] == "merged" and world.merged == [1] and record["fix"]["files"] == {}
     page = world.files["README.md"]
-    assert "Merged without you" in page and "Revert" in page and "| Skuld |" in page
+    assert "Skuld merged it" in page and "Revert" in page and "| Skuld |" in page
 
 
 def test_a_rejected_fix_goes_back_to_verdandi_once(world):
@@ -164,7 +166,7 @@ def test_a_rejected_fix_goes_back_to_verdandi_once(world):
     [record], asked = run(world, "verdandi", "skuld", answers=[wrong])
     assert "assert 0 == 5" in asked[0]
     assert record["status"] == "thrown" and not world.pulls
-    assert "Tried and thrown away" in world.files["README.md"]
+    assert "tried and thrown away" in world.files["README.md"]
 
 
 @pytest.mark.parametrize("settings", [{"auto_merge": False}, {"never_merge": ["shop"]}])

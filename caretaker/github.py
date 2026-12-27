@@ -134,3 +134,9 @@ class GitHub:
                 break
             time.sleep(wait)
         response.raise_for_status()
+
+    def delete_file(self, full_name: str, path: str, message: str) -> None:
+        _, version = self.read_file(full_name, path)
+        if version:
+            body = {"message": message, "sha": version}
+            self.request("DELETE", f"/repos/{full_name}/contents/{quote(path)}", json=body).raise_for_status()

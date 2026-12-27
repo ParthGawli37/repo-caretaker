@@ -2,6 +2,7 @@
 
 import re
 from datetime import datetime, timedelta
+from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
 NORNS = {
@@ -9,7 +10,19 @@ NORNS = {
     "verdandi": ("Verdandi", "Writes fixes", "is writing fixes"),
     "skuld": ("Skuld", "Tests, rejects and merges fixes", "is testing fixes"),
 }
-NAMES = {"library": "Library", "key": "Leaked key", "code": "Risky code"}
+NAMES = {
+    "library": "Library",
+    "key": "Leaked key",
+    "code": "Risky code",
+    "start": "Does not start",
+    "private": "Private data",
+    "workflow": "Workflow",
+    "old": "Out of date",
+    "basics": "Missing basics",
+    "readme": "README",
+    "link": "Broken link",
+    "messy": "Messy code",
+}
 ORDER = {"high": 0, "medium": 1, "low": 2}
 
 
@@ -25,10 +38,15 @@ def needs_heartbeat(page: str | None, now: datetime) -> bool:
     return not seen or now - datetime.fromisoformat(seen[1]) > HEARTBEAT
 
 
+def problems(project: dict) -> list[dict]:
+    """Return what Urd found, and what Skuld found when she built the project."""
+    return project["findings"] + project.get("start", [])
+
+
 def status(project: dict) -> str:
     if project["tests"] == "failure":
         return "❌ Tests fail"
-    if any(f["severity"] == "high" for f in project["findings"]):
+    if any(f["severity"] == "high" for f in problems(project)):
         return "⚠️ Needs you"
     if project["unfinished"]:
         return "❔ Not fully checked"
@@ -66,44 +84,74 @@ def grouped(findings: list[dict]) -> list[dict]:
 
 
 def details(project: dict) -> str:
-    lines = [f"## {project['name']}", ""]
+    lines = []
     if project["unfinished"]:
         lines += [
             f"Could not finish checking: {', '.join(project['unfinished'])}. It tries again by itself.",
             "",
         ]
-    if project["findings"]:
+    rows = grouped(problems(project))
+    serious = [f for f in rows if f["severity"] != "low"]
+    if serious:
+        lines += ["## Problems", ""]
         lines += ["| Level | Type | Where | Problem | What to do |", "| --- | --- | --- | --- | --- |"]
-        for f in grouped(project["findings"]):
+        for f in serious:
             row = (f["severity"].capitalize(), NAMES[f["kind"]], f["where"], f["title"], f["advice"])
             lines.append(f"| {' | '.join(cell(part) for part in row)} |")
         lines.append("")
+    if small := [f for f in rows if f["severity"] == "low"]:
+        lines += [f"<details><summary>{count(len(small), 'small thing')}</summary>", ""]
+        lines += [
+            f"- **{NAMES[f['kind']]}**, {cell(f['where'])}: {cell(f['title'])}. {cell(f['advice'])}"
+            for f in small
+        ]
+        lines += ["", "</details>", ""]
     return "\n".join(lines)
 
 
-def fix_lists(fixes: list[dict], names: dict[str, str]) -> list[str]:
-    """List what waits for the owner first, then what happened without them."""
+def open_fixes(fixes: list[dict], names: dict[str, str]) -> list[str]:
+    """List the fixes that are not finished: first those that wait for the owner."""
     groups = (
-        ("yours", "Waiting for you", 50),
-        ("waiting", "Skuld merges these when the checks on GitHub pass", 50),
-        ("merged", "Merged without you", 20),
-        ("thrown", "Tried and thrown away", 10),
+        ("yours", "Waiting for you"),
+        ("waiting", "Skuld merges these when the checks on GitHub pass"),
     )
     lines = []
-    for status, heading, most in groups:
-        chosen = [r for r in fixes if r["status"] == status and r["project"] in names][-most:]
+    for status, heading in groups:
+        chosen = [r for r in fixes if r["status"] == status and r["project"] in names]
         if chosen:
-            lines += [f"### {heading}", ""]
+            lines += [f"## {heading}", ""]
         for r in reversed(chosen):
-            title = cell(r["fix"]["title"])
-            title = f"[{title}]({r['url']})" if r["url"] else title
+            title = f"[{cell(r['fix']['title'])}]({r['url']})"
             reason = f": {cell(r['reason'])}" if r["reason"] else ""
             lines.append(f"- **{names[r['project']]}**, {title}{reason}")
         if chosen:
             lines.append("")
-    if any(r["status"] == "merged" for r in fixes):
-        lines += ["To undo a merge, open it and press **Revert**.", ""]
-    return ["## Fixes", "", *lines] if lines else []
+    return lines
+
+
+def address(name: str) -> str:
+    return f"projects/{quote(name)}.md"
+
+
+def project_page(project: dict, fixes: list[dict], key: str) -> str:
+    """Everything about one project. It has no time in it, so it only changes when the project does."""
+    lines = [f"# {project['name']}", "", f"{status(project)}. [All projects](../README.md)", ""]
+    lines += open_fixes(fixes, {key: project["name"]})
+    lines.append(details(project) or "No problems found.")
+    return "\n".join(lines).rstrip() + "\n"
+
+
+def entry(item: dict, zone: str) -> str:
+    moment = datetime.fromisoformat(item["when"]).astimezone(ZoneInfo(zone))
+    return f"- {moment:%d %B, %H:%M}: **{cell(item['project'])}**, {item['text']}"
+
+
+def month(item: dict, zone: str) -> str:
+    return f"{datetime.fromisoformat(item['when']).astimezone(ZoneInfo(zone)):%Y-%m}"
+
+
+def month_name(key: str) -> str:
+    return f"{datetime.strptime(key, '%Y-%m'):%B %Y}"  # noqa: DTZ007 - a month has no time zone
 
 
 def page(
@@ -150,21 +198,30 @@ def page(
             f"> ⚠️ The caretaker's GitHub token ends on {token_expires:%d %B %Y}. Make a new one before then.",
             "",
         ]
-    lines += fix_lists(fixes, {key: p["name"] for key, p in state["projects"].items()})
+    lines += open_fixes(fixes, {key: p["name"] for key, p in state["projects"].items()})
+    recent, months = state.get("log", []), state.get("months", [])
+    if recent or months:
+        lines += ["## Last 7 days", ""]
+        lines += [entry(item, zone) for item in reversed(recent)] or ["Nothing happened."]
+        lines.append("")
+        if any(item.get("merged") for item in recent):
+            lines += ["To undo a merge, open it and press **Revert**.", ""]
+        if months:
+            links = [f"[{month_name(m)}](history/{m}.md)" for m in sorted(months, reverse=True)]
+            lines += [f"Older: {', '.join(links)}.", ""]
     lines += [
         "## Projects",
         "",
-        f"{len(projects)} projects checked so far.",
+        f"{len(projects)} projects checked so far. Press a name to see its problems.",
         "",
         "| Project | Status | High | Medium | Low | Tests on GitHub |",
         "| --- | --- | --- | --- | --- | --- |",
     ]
     results = {"success": "Pass", "failure": "Fail", None: "None"}
     for p in projects:
-        rows = grouped(p["findings"])
+        rows = grouped(problems(p))
         levels = [sum(f["severity"] == s for f in rows) for s in ORDER]
         tests = results.get(p["tests"], "Did not finish")
-        lines.append(f"| {p['name']} | {status(p)} | {levels[0]} | {levels[1]} | {levels[2]} | {tests} |")
-    lines.append("")
-    lines += [details(p) for p in projects if p["findings"] or p["unfinished"]]
+        name = f"[{p['name']}]({address(p['name'])})"
+        lines.append(f"| {name} | {status(p)} | {' | '.join(map(str, levels))} | {tests} |")
     return "\n".join(lines).rstrip() + "\n"

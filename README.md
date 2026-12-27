@@ -9,9 +9,23 @@ It checks each project for:
 - leaked keys and passwords, also in old commits ([Gitleaks](https://github.com/gitleaks/gitleaks))
 - risky code ([Semgrep](https://github.com/semgrep/semgrep))
 - tests that fail on GitHub
+- projects that can't be installed or built any more, tried in the same locked area as the tests
+- languages without security updates, and libraries that are a main version behind
+- private data: phone numbers, email addresses, databases and saved logins. The report says where, never what
+- GitHub workflows that may do too much
+- small things: a missing README, licence, `.gitignore` or tests, README commands for files that are gone, broken
+  links, unused, copied or very long code ([Ruff](https://github.com/astral-sh/ruff),
+  [Lizard](https://github.com/terryyin/lizard))
 
 About every 10 minutes it looks for new commits and new projects. Every Monday it checks everything again, because new
-flaws are found in old libraries. Everything it finds goes on a private status page.
+flaws are found in old libraries. Everything it finds goes to a private repository.
+
+## The report
+
+- **The front page** is short: whether the agent runs, what waits for me, the last 7 days (at most 20 entries) and one
+  line per project.
+- **`projects/`** has a page for each project, with the serious problems on top and the small things folded together.
+- **`history/`** has a file for each month, such as `history/2026-12.md`. Entries older than 7 days move there.
 
 ## The three Norns
 
@@ -19,8 +33,8 @@ The agent is three separate jobs, named after the Norns of Norse myth. Each has 
 
 | | Urd | Verdandi | Skuld |
 |---|---|---|---|
-| Job | Finds problems | Writes fixes | Tests, rejects, opens pull requests, merges |
-| Uses | OSV-Scanner, Gitleaks, Semgrep | Free AI models, library updates | The project's own tests |
+| Job | Finds problems | Writes fixes | Tests, rejects, opens pull requests, merges, tries to build each project |
+| Uses | OSV-Scanner, Gitleaks, Semgrep, Ruff, Lizard, plain code | Free AI models, library updates | The project's own tests |
 | Never | changes code | opens a pull request | writes a fix or asks an AI |
 
 1. **Libraries:** Verdandi moves a library with a known flaw to a safe version. This needs no AI. She knows
@@ -107,5 +121,7 @@ uv run ruff check .
 | `caretaker/skuld.py` | Judges fixes, opens pull requests and merges, with `prove.py` |
 | `caretaker/well.py` | What the Norns share, kept in the private repository |
 | `caretaker/scanners.py` | Runs the scanners and reads their results |
-| `caretaker/report.py` | Writes the status page |
+| `caretaker/checks.py` | Urd's own checks |
+| `caretaker/starts.py` | Tries whether a project can still be installed and built |
+| `caretaker/report.py` | Writes the front page and the project pages |
 | `caretaker/github.py` | Talks to GitHub |

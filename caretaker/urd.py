@@ -5,7 +5,7 @@ import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
 
-from caretaker import report, scanners
+from caretaker import checks, report, scanners
 from caretaker.github import GitHub, clone
 from caretaker.well import Well
 
@@ -28,18 +28,26 @@ def needs_check(repository: dict, projects: dict, everything: bool) -> bool:
     return bool(known["unfinished"]) and known["tries"] < MAX_TRIES
 
 
+def serious(project: dict | None) -> set[tuple[str, str, str]]:
+    """Return the serious problems, without line numbers, which change with every edit."""
+    found = project["findings"] if project else []
+    return {(f["kind"], f["where"].split(":")[0], f["title"]) for f in found if f["severity"] == "high"}
+
+
 def check(repository: dict, github: GitHub, known: dict | None, settings: dict) -> dict:
     with tempfile.TemporaryDirectory() as temporary:
         folder = Path(temporary) / "project"
         try:
             clone(repository["clone_url"], github.token, folder)
             found, unfinished = scanners.scan(folder)
+            more, also = checks.everything(folder)
+            found, unfinished = found + more, unfinished + also
         except subprocess.SubprocessError:
             found, unfinished = [], ["download"]
     left_out = tuple(settings["skip"].get(repository["name"], ()))
     found = [f for f in found if not (left_out and f.where.startswith(left_out))]
     same_push = known and known["pushed_at"] == repository["pushed_at"]
-    kept = {k: known[k] for k in ("unread", "ai_after") if known and k in known}
+    kept = {k: known[k] for k in ("unread", "ai_after", "start") if known and k in known}
     return kept | {
         "name": repository["name"],
         "full_name": repository["full_name"],
@@ -49,6 +57,7 @@ def check(repository: dict, github: GitHub, known: dict | None, settings: dict) 
         "pushed_at": repository["pushed_at"],
         "commit": (known or {}).get("commit"),  # up to here Verdandi has read the code
         "for_verdandi": repository["name"] in settings["fix"] and "download" not in unfinished,
+        "try_start": "download" not in unfinished,  # Skuld checks whether it can still be built
         "findings": [f.as_dict() for f in found],
         "unfinished": unfinished,
         "tries": (known["tries"] if same_push else 0) + 1 if unfinished else 0,
@@ -69,7 +78,7 @@ def work(github: GitHub, well: Well, everything: bool, only_look: bool) -> None:
         work = len(todo) + len(gone) + len(news)
         quiet = report.needs_heartbeat(well.page(), datetime.now(UTC))
         if quiet and not work:
-            well.show()
+            well.finish()
         # About once an hour, Skuld also looks whether the owner merged or closed a pull request.
         yours = any(r["status"] == "yours" for r in well.fixes)
         well.tell_workflow(urd=work, **({"skuld": 1} if quiet and yours else {}))
@@ -83,12 +92,17 @@ def work(github: GitHub, well: Well, everything: bool, only_look: bool) -> None:
     for number, repository in enumerate(todo, 1):
         well.show(("urd", number - 1, len(todo), repository["name"]))
         key = str(repository["id"])
+        before = serious(well.projects.get(key))
         well.projects[key] = check(repository, github, well.projects.get(key), well.settings)
+        now = serious(well.projects[key])
+        if new := now - before:
+            well.log(repository["name"], f"{report.count(len(new), 'new serious problem')} found")
+        if not well.projects[key]["unfinished"] and (solved := before - now):
+            well.log(repository["name"], f"{report.count(len(solved), 'serious problem')} solved")
         well.projects[key]["tests"] = tests[key]
         well.save()  # after each project, so a run that is cut off loses little
         print(f"Checked {number} of {len(todo)}")
     if todo:
         well.did("urd", f"checked {report.count(len(todo), 'project')}")
-    well.show()
-    well.save()
+    well.finish()
     well.tell_workflow()

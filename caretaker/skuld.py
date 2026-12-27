@@ -13,7 +13,7 @@ from pathlib import Path
 
 import httpx
 
-from caretaker import prove, report
+from caretaker import prove, report, starts
 from caretaker.fixes import Fix, version_key
 from caretaker.github import GitHub, clone, git, head
 from caretaker.prove import Proof
@@ -22,6 +22,7 @@ from caretaker.well import Well
 MAX_OPEN = 3
 MOST_MERGES = 3  # per project in 7 days, so a chain of fixes can't run on without the owner
 MOST_LINES = 5
+BUILD_TIME = timedelta(minutes=60)  # after that, the next run goes on with the other projects
 CHECKS_START = timedelta(minutes=5)  # GitHub needs a moment before its checks show up
 SENSITIVE = re.compile(
     r"auth|login|passw|secret|token|credential|api.?key|private.?key|session|cookie|crypt|hash|jwt|permission|"
@@ -193,6 +194,28 @@ def follow(github: GitHub, well: Well, record: dict) -> None:
     well.mark(record, "merged")
 
 
+def build(github: GitHub, well: Well) -> int:
+    """Look whether the projects that Urd checked can still be installed and built."""
+    keys = [key for key, project in well.projects.items() if project.get("try_start")]
+    start = datetime.now(UTC)
+    for number, key in enumerate(keys):
+        if datetime.now(UTC) - start > BUILD_TIME:
+            return number
+        project = well.projects[key]
+        well.show(("skuld", number, len(keys), project["name"]))
+        with tempfile.TemporaryDirectory() as temporary:
+            folder = Path(temporary) / "project"
+            try:
+                clone(project["clone_url"], github.token, folder)
+            except subprocess.SubprocessError:
+                continue  # the next run tries again
+            project["start"] = [f.as_dict() for f in starts.check(folder)]
+        project["try_start"] = False
+        well.save()
+        print(f"Built {number + 1} of {len(keys)}")
+    return len(keys)
+
+
 def work(github: GitHub, well: Well) -> None:
     for record in [r for r in well.fixes if r["status"] in ("waiting", "yours")]:
         follow(github, well, record)
@@ -213,8 +236,10 @@ def work(github: GitHub, well: Well) -> None:
                     judge(github, well, key, record, folder)
                     well.save()
         print(f"Worked on {number} of {len(keys)}")
-    if tested:
-        well.did("skuld", f"tested {report.count(tested, 'fix')}")
-    well.show()
-    well.save()
+    built = build(github, well)
+    did = [report.count(tested, "fix")] if tested else []
+    did += [report.count(built, "project")] if built else []
+    if did:
+        well.did("skuld", f"tested {' and '.join(did)}")
+    well.finish()
     well.tell_workflow()

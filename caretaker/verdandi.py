@@ -91,8 +91,7 @@ def work(github: GitHub, well: Well, ai: AI) -> None:
         well.save()
         print(f"Worked on {number} of {len(keys)}")
     well.did("verdandi", f"wrote {report.count(count, 'fix')} for {report.count(len(keys), 'project')}")
-    well.show()
-    well.save()
+    well.finish()
     well.tell_workflow()
 
 
