@@ -206,11 +206,11 @@ def test_reads_a_big_project_a_few_files_at_a_time(world, monkeypatch):
     monkeypatch.setattr(verdandi, "MAX_FILES", 1)
     run(world, "urd", "verdandi")
     project = json.loads(world.files["state.json"])["projects"]["1"]
-    assert project["unread"] == ["prices.py"] and project["for_verdandi"]
-    assert "1 file still to read" in world.files["README.md"]
+    assert project["unread"] == ["prices.py"]
+    assert "1, 1 file to read" in world.files["README.md"]
     records, asked = run(world, "verdandi", answers=[found()])
     project = json.loads(world.files["state.json"])["projects"]["1"]
-    assert len(asked) == 1 and len(records) == 1 and project["unread"] == [] and not project["for_verdandi"]
+    assert len(asked) == 1 and len(records) == 1 and project["unread"] == []
 
 
 def test_waits_and_forgets_nothing_when_every_ai_service_is_full(world):
@@ -220,7 +220,7 @@ def test_waits_and_forgets_nothing_when_every_ai_service_is_full(world):
     os.environ["GROQ_API_KEY"] = "one"
     verdandi.work(github, well, AI(service({"api.groq.com": lambda _: httpx.Response(429)}, [])))
     [project] = json.loads(world.files["state.json"])["projects"].values()
-    assert project["unread"] == ["orders.py", "prices.py"] and project["for_verdandi"]
+    assert project["unread"] == ["orders.py", "prices.py"]
     assert Well(github, SETTINGS).for_verdandi() == 0
 
 
@@ -234,7 +234,7 @@ def test_stops_merging_after_three_in_a_week(world):
     run(world, "urd", "verdandi", answers=[found()])
     records = json.loads(world.files["fixes.json"])
     now = datetime.now(UTC).isoformat()
-    old = [records[0] | {"status": "merged", "when": now} for _ in range(3)]
+    old = [records[0] | {"id": str(n), "status": "merged", "when": now} for n in range(3)]
     world.files["fixes.json"] = json.dumps(old + records)
     records, _ = run(world, "skuld")
     assert records[-1]["status"] == "yours" and "already merged" in records[-1]["reason"]
@@ -296,3 +296,97 @@ def test_the_well_keeps_a_fix_as_it_was():
 def test_counts_read_well():
     assert [report_page.count(n, "fix") for n in (1, 2)] == ["1 fix", "2 fixes"]
     assert report_page.count(3, "project") == "3 projects"
+
+
+def well(world, **settings):
+    return Well(GitHub("t", httpx.MockTransport(world)), SETTINGS | settings)
+
+
+def test_norns_who_work_at_the_same_time_keep_each_others_work(world):
+    run(world, "urd", "verdandi", answers=[found()])
+    first, second = well(world), well(world)
+    mine, [record] = first.projects["1"], first.fixes
+    first.mark(record, "back", "it fails")
+    mine["start"] = []
+    first.save()
+    second.projects["1"]["unread"] = ["a.py"]
+    second.add("1", fixes.Fix("Other", "w", "code", {"a.py": "x"}), None)
+    second.did("verdandi", "wrote a fix")
+    second.log("shop", "second")
+    second.save()
+    first.did("skuld", "tested a fix")
+    first.log("shop", "first")
+    first.save()
+
+    assert first.projects["1"] is mine and mine["unread"] == ["a.py"]  # the same object, brought up to date
+    last = well(world)
+    assert last.state == first.state
+    assert last.projects["1"]["start"] == [] and last.projects["1"]["unread"] == ["a.py"]
+    assert {r["fix"]["title"]: r["status"] for r in last.fixes} == {"No prices": "back", "Other": "written"}
+    assert [item["text"] for item in last.state["log"] if item["text"] in ("first", "second")] == [
+        "second",
+        "first",
+    ]
+    assert last.state["norns"].keys() == {"verdandi", "skuld", "urd"}
+
+
+def test_a_deleted_project_stays_deleted(world):
+    run(world, "urd")
+    first, second = well(world), well(world)
+    del first.projects["1"]
+    first.save()
+    second.projects["1"]["unread"] = ["a.py"]
+    second.save()
+    assert well(world).projects == {} == second.projects
+
+
+def test_skuld_takes_what_comes_in_while_she_works(world, monkeypatch):
+    run(world, "urd")
+    tested = []
+
+    def check(_):
+        if not tested:
+            run(world, "verdandi", answers=[found()])  # at the same time as Skuld
+        tested.append(1)
+        return []
+
+    monkeypatch.setattr("caretaker.starts.check", check)
+    [record], _ = run(world, "skuld")
+    assert record["status"] == "waiting" and len(tested) == 1
+
+
+def test_wakes_a_norn_only_when_there_is_work_and_she_rests(world, monkeypatch):
+    woken = []
+    monkeypatch.setattr(Well, "wake", lambda self, *norns: woken.extend(norns))
+    run(world, "urd")
+    assert set(woken) == {"verdandi", "skuld"}
+
+    woken.clear()
+    busy = well(world)
+    busy.now("skuld", 0, 1, "shop")
+    well(world).pass_on("verdandi")
+    assert woken == []
+    busy.finish("skuld")
+    well(world).pass_on("verdandi")
+    assert woken == ["skuld"]
+
+    run(world, "skuld", "verdandi", answers=[None])
+    woken.clear()
+    well(world).pass_on("urd")
+    assert woken == [] and "😴 Resting" in world.files["README.md"]
+
+
+def test_wakes_through_github_and_keeps_the_key_to_itself(world, monkeypatch, capsys):
+    monkeypatch.setenv("WAKE_TOKEN", "short-lived")
+    monkeypatch.setenv("GITHUB_REPOSITORY", "me/agent")
+    asked = []
+
+    def post(address, **more):
+        asked.append((address, more["json"]))
+        return httpx.Response(204)
+
+    monkeypatch.setattr("caretaker.well.httpx.post", post)
+    well(world).wake("skuld")
+    address = "https://api.github.com/repos/me/agent/actions/workflows/skuld.yml/dispatches"
+    assert asked == [(address, {"ref": "main"})]
+    assert "WAKE_TOKEN" not in os.environ and "short-lived" not in capsys.readouterr().out

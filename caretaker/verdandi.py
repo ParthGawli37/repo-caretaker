@@ -11,9 +11,10 @@ from caretaker.ai import AI, NoModel
 from caretaker.fixes import Fix
 from caretaker.github import GitHub, clone, git, head
 from caretaker.scanners import Finding
-from caretaker.well import Well, ready
+from caretaker.well import Well
 
 MAX_FILES = 15  # on each run, so one big project doesn't use up the free AI limit of a day
+LONGEST = timedelta(minutes=60)  # after that, the next run goes on
 PAUSE = timedelta(hours=6)  # when every AI service is full
 
 
@@ -70,15 +71,33 @@ def again(folder: Path, fix: Fix, ai: AI | None) -> Fix | None:
     return None
 
 
+def queue(well: Well) -> dict[str, set[tuple]]:
+    """Return what waits for her, for each project."""
+    items = {key: {("read", p["checked"])} for key, p in well.projects.items() if well.ready(p)}
+    for r in well.fixes:
+        if r["status"] == "back" and r["project"] in well.projects:
+            items.setdefault(r["project"], set()).add((r["id"], r["tries"]))
+    return items
+
+
 def work(github: GitHub, well: Well, ai: AI) -> None:
-    keys = {k for k, p in well.projects.items() if ready(p)}
-    keys |= {r["project"] for r in well.fixes if r["status"] == "back"}
-    count = 0
-    for number, key in enumerate(sorted(keys), 1):
+    """Take one project after the other from the queue, also what comes in meanwhile, but nothing twice."""
+    start, seen, done, count = datetime.now(UTC), set(), set(), 0
+    while datetime.now(UTC) - start < LONGEST:
+        waiting = {key: items for key, items in queue(well).items() if items - seen}
+        if not waiting:
+            break
+        key = next(iter(waiting))
         project = well.projects[key]
-        well.show(("verdandi", number - 1, len(keys), project["name"]))
+        well.now("verdandi", len(done), len(done | waiting.keys()), project["name"])
+        items = queue(well).get(key, set())  # it may have changed when she saved
+        seen |= items | waiting[key]
+        done.add(key)
+        if key not in well.projects:
+            continue
         # Code of a private project is never shown to an AI service.
         helper = None if project["private"] else ai
+        checked = project["checked"]
         with tempfile.TemporaryDirectory() as temporary:
             folder = Path(temporary) / "project"
             try:
@@ -86,13 +105,15 @@ def work(github: GitHub, well: Well, ai: AI) -> None:
             except subprocess.SubprocessError:
                 continue  # the next run tries again
             count += second_tries(well, key, folder, helper)
-            if ready(project):
-                count += new_fixes(well, key, folder, helper)
+            if well.ready(project):
+                count += new_fixes(well, key, folder, helper, checked)
         well.save()
-        print(f"Worked on {number} of {len(keys)}")
-    well.did("verdandi", f"wrote {report.count(count, 'fix')} for {report.count(len(keys), 'project')}")
-    well.finish()
-    well.tell_workflow()
+        well.pass_on("verdandi")
+        print(f"Worked on {report.count(len(done), 'project')}")
+    if done:
+        well.did("verdandi", f"wrote {report.count(count, 'fix')} for {report.count(len(done), 'project')}")
+    well.finish("verdandi")
+    well.pass_on("verdandi")
 
 
 def second_tries(well: Well, key: str, folder: Path, ai: AI | None) -> int:
@@ -111,11 +132,19 @@ def second_tries(well: Well, key: str, folder: Path, ai: AI | None) -> int:
     return count
 
 
-def new_fixes(well: Well, key: str, folder: Path, ai: AI | None) -> int:
+def stale(record: dict, folder: Path) -> bool:
+    """Say whether a fix that waits for Skuld is for older code. She throws it out, so it is written again."""
+    if record["status"] != "written":
+        return False
+    changed = git(folder, "diff", "--name-only", "-z", record["commit"], "HEAD")
+    return changed is None or bool(set(changed.split("\0")) & set(record["fix"]["files"]))
+
+
+def new_fixes(well: Well, key: str, folder: Path, ai: AI | None, checked: str) -> int:
     project = well.projects[key]
     now = head(folder)
     # A project from before there was a list of unread files is read from the start.
-    since = project["commit"] if "unread" in project else None
+    since = project.get("commit") if "unread" in project else None
     left_out = tuple(well.settings["skip"].get(project["name"], ()))
     names = [
         n
@@ -128,12 +157,16 @@ def new_fixes(well: Well, key: str, folder: Path, ai: AI | None) -> int:
     old = {
         r["fix"]["key"] or r["fix"]["title"]
         for r in well.fixes
-        if r["project"] == key and (r["status"] not in ("thrown", "merged", "accepted") or r["commit"] == now)
+        if r["project"] == key
+        and (
+            r["commit"] == now
+            or (r["status"] not in ("thrown", "merged", "accepted") and not stale(r, folder))
+        )
     }
     new = [fix for fix in written if (fix.key or fix.title) not in old]
     for fix in new:
         well.add(key, fix, now)
-    project.update(commit=now, unread=unread, for_verdandi=bool(unread))
+    project.update(commit=now, unread=unread, written_for=checked)
     if not answered:
         project["ai_after"] = (datetime.now(UTC) + PAUSE).isoformat()
     return len(new)

@@ -5,6 +5,7 @@
 The run log is public, so it shows only counts: no project names and no findings.
 """
 
+import contextlib
 import os
 import sys
 import tomllib
@@ -30,12 +31,18 @@ def main(arguments: list[str]) -> int:
     except PermissionError as error:
         print(error)
         return 1
-    if command == "verdandi":
-        verdandi.work(github, well, ai)
-    elif command == "skuld":
-        skuld.work(github, well)
-    else:
-        urd.work(github, well, everything="--all" in arguments, only_look=command == "look")
+    try:
+        if command == "verdandi":
+            verdandi.work(github, well, ai)
+        elif command == "skuld":
+            skuld.work(github, well)
+        else:
+            urd.work(github, well, everything="--all" in arguments, only_look=command == "look")
+    except Exception:
+        if command != "look":  # don't leave her shown as working
+            with contextlib.suppress(Exception):
+                well.finish(command)
+        raise
     return 0
 
 

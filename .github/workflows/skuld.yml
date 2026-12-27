@@ -1,0 +1,32 @@
+# Tests fixes, opens pull requests, merges, and tries to build projects. Another Norn starts her when
+# something waits for her, so she rests when her queue is empty.
+name: Skuld
+
+on: workflow_dispatch
+
+permissions:
+  actions: write # to start the other Norns
+  contents: read
+
+# One Skuld at a time. A second start waits until the first is done.
+concurrency: skuld
+
+jobs:
+  skuld: # tests, rejects, opens pull requests and merges
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: Install programs that the projects need
+        run: sudo apt-get update -q && sudo apt-get install -qy tesseract-ocr
+      - name: Make a user without rights, to run the projects' tests
+        run: sudo useradd --create-home sandbox
+      - name: Work
+        env:
+          CARETAKER_TOKEN: ${{ secrets.CARETAKER_TOKEN }}
+          WAKE_TOKEN: ${{ github.token }}
+          SANDBOX_USER: sandbox
+        run: uv run --locked --no-dev python -m caretaker skuld

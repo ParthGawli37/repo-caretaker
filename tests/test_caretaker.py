@@ -1,4 +1,5 @@
 import base64
+import hashlib
 import json
 import os
 import shutil
@@ -32,6 +33,10 @@ def repository(number, name, **changes):
     }
 
 
+def version(text):
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
 class FakeGitHub:
     """Keeps files in memory and answers like GitHub."""
 
@@ -49,16 +54,20 @@ class FakeGitHub:
             return self.answer({"workflow_runs": [{"conclusion": ended}] if ended else []})
         if "/contents/" in path:
             name = path.split("/contents/")[1]
-            if request.method == "PUT":
-                self.files[name] = base64.b64decode(json.loads(request.content)["content"]).decode()
+            old = self.files.get(name)
+            if request.method in ("PUT", "DELETE"):
+                body = json.loads(request.content)
+                if body.get("sha") != (version(old) if old is not None else None):
+                    return httpx.Response(409)  # someone else saved in the meantime
+                if request.method == "DELETE":
+                    del self.files[name]
+                else:
+                    self.files[name] = base64.b64decode(body["content"]).decode()
                 return self.answer({})
-            if request.method == "DELETE":
-                del self.files[name]
-                return self.answer({})
-            if name not in self.files:
+            if old is None:
                 return httpx.Response(404)
-            text = base64.b64encode(self.files[name].encode()).decode()
-            return self.answer({"content": text, "encoding": "base64", "sha": "1"})
+            text = base64.b64encode(old.encode()).decode()
+            return self.answer({"content": text, "encoding": "base64", "sha": version(old)})
         return self.answer({"private": self.private})
 
     def answer(self, body):
@@ -115,18 +124,16 @@ def test_shows_how_far_a_scan_is_and_that_it_is_online(start):
     write = GitHub.write_file
 
     def watch(self, name, path, text, *rest):
-        pages.append(text)
+        pages.append(text if path == "README.md" else "")
         write(self, name, path, text, *rest)
 
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(GitHub, "write_file", watch)
         start(fake, "urd")
-    assert "Urd is scanning: 0 of 2 projects done" in pages[0] and "Now working on **alpha**" in pages[0]
-    assert any(
-        "scanning: 1 of 2 projects done" in page and "| [alpha](projects/alpha.md) |" in page
-        for page in pages
-    )
-    assert "Online, nothing running" in fake.files["README.md"]
+    assert any("Urd is working" in page and "🔵 alpha (1 of 2)" in page for page in pages)
+    assert any("🔵 beta (2 of 2)" in page and "projects/alpha.md" in page for page in pages)
+    assert "Online, all Norns are resting" in fake.files["README.md"]
+    assert fake.files["README.md"].count("😴 Resting") == 3
 
 
 def test_gives_a_sign_of_life_once_an_hour(start):
@@ -141,7 +148,7 @@ def test_gives_a_sign_of_life_once_an_hour(start):
 
 
 def test_shows_the_time_in_my_time_zone():
-    page = report.page({"projects": {}}, [], NOW, None, "Asia/Kolkata")
+    page = report.page({"projects": {}, "norns": {}}, [], NOW, None, "Asia/Kolkata")
     assert "27 December, 14:30" in page
 
 
@@ -189,9 +196,11 @@ def test_warns_two_weeks_before_the_token_ends(start):
     fake.headers = {"github-authentication-token-expiration": "2027-01-05 08:00:00 UTC"}
     github = GitHub("t", httpx.MockTransport(fake))
     github.my_repositories()
-    assert "ends on 05 January 2027" in report.page({"projects": {}}, [], NOW, github.token_expires)
+    assert "ends on 05 January 2027" in report.page(
+        {"projects": {}, "norns": {}}, [], NOW, github.token_expires
+    )
     later = datetime(2027, 3, 1, tzinfo=UTC)
-    assert "token" not in report.page({"projects": {}}, [], NOW, later)
+    assert "token" not in report.page({"projects": {}, "norns": {}}, [], NOW, later)
 
 
 def test_reads_library_flaws(tmp_path):

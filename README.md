@@ -29,7 +29,11 @@ new flaws are found in old libraries. Everything it finds goes to a private repo
 
 ## The three Norns
 
-The agent is three separate jobs, named after the Norns of Norse myth. Each has only the keys it needs.
+The agent is three separate workflows, named after the Norns of Norse myth. Each has only the keys it needs.
+
+They work at the same time. Each has her own queue in the private repository, takes the next item when she is free and
+wakes the next Norn as soon as there is something for her. So a slow test or a used-up AI limit does not hold up the
+others. When her queue is empty she rests: nothing runs and no AI is used.
 
 | | Urd | Verdandi | Skuld |
 |---|---|---|---|
@@ -66,8 +70,8 @@ Everything else waits for me as a pull request. Each merge is listed on the stat
 
 ## Is it running?
 
-The top of the status page shows it: 🔵 with a progress bar while a Norn works, 🟢 when it is online and waiting, and
-the last time it was awake. If that time is more than 3 hours old, it has stopped. **Actions > Watch** shows every run.
+The top of the status page shows it: 🔵 with what each Norn is working on, 🟢 when all of them rest, and
+the last time it was awake. If that time is more than 3 hours old, it has stopped. **Actions** shows every run.
 
 ## Set it up
 
@@ -78,7 +82,7 @@ the last time it was awake. If that time is more than 3 hours old, it has stoppe
 4. Make a free [Groq key](https://console.groq.com/keys) and a free [OpenRouter key](https://openrouter.ai/keys) and
    save them the same way as `GROQ_API_KEY` and `OPENROUTER_API_KEY`. One is enough. Without them there is no AI review.
    An [NVIDIA key](https://build.nvidia.com), saved as `NVIDIA_API_KEY`, is an optional extra backup.
-5. Open **Actions > Watch > Run workflow** to start the first check. After that it runs by itself.
+5. Open **Actions > Urd > Run workflow** to start the first check. After that it runs by itself.
 
 To leave out a project, add its name to `ignore` in `settings.toml`. Forks and archived projects are always left out.
 

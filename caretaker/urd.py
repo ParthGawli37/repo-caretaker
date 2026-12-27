@@ -1,5 +1,6 @@
 """Urd, "what was": finds the projects that changed and the problems in them. She never changes code."""
 
+import os
 import subprocess
 import tempfile
 from datetime import UTC, datetime, timedelta
@@ -48,22 +49,21 @@ def check(repository: dict, github: GitHub, known: dict | None, settings: dict) 
     left_out = tuple(settings["skip"].get(repository["name"], ()))
     found = [f for f in found if not (left_out and f.where.startswith(left_out))]
     same_push = known and known["pushed_at"] == repository["pushed_at"]
-    kept = {k: known[k] for k in ("unread", "ai_after", "start") if known and k in known}
-    return kept | {
+    new = {
         "name": repository["name"],
         "full_name": repository["full_name"],
         "clone_url": repository["clone_url"],
         "default_branch": repository["default_branch"],
         "private": repository["private"],
         "pushed_at": repository["pushed_at"],
-        "commit": (known or {}).get("commit"),  # up to here Verdandi has read the code
-        "for_verdandi": repository["name"] in settings["fix"] and "download" not in unfinished,
-        "try_start": "download" not in unfinished,  # Skuld checks whether it can still be built
         "findings": [f.as_dict() for f in found],
         "unfinished": unfinished,
         "tries": (known["tries"] if same_push else 0) + 1 if unfinished else 0,
         "tests": None,
     }
+    if "download" not in unfinished:
+        new["checked"] = datetime.now(UTC).isoformat()  # new work for Verdandi and Skuld
+    return new
 
 
 def work(github: GitHub, well: Well, everything: bool, only_look: bool) -> None:
@@ -82,33 +82,40 @@ def work(github: GitHub, well: Well, everything: bool, only_look: bool) -> None:
         work = len(todo) + len(gone) + len(news)
         quiet = report.needs_heartbeat(well.page(), datetime.now(UTC))
         if quiet and not work:
-            well.finish()
+            well.finish("urd")
         # About once an hour, Skuld also looks whether the owner merged or closed a pull request.
-        yours = any(r["status"] == "yours" for r in well.fixes)
-        well.tell_workflow(urd=work, **({"skuld": 1} if quiet and yours else {}))
+        if quiet and any(r["status"] == "yours" for r in well.fixes):
+            well.wake("skuld")
+        well.pass_on("urd")
+        if output := os.environ.get("GITHUB_OUTPUT"):  # the public log gets only this number
+            with open(output, "a") as file:
+                file.write(f"urd={work}\n")
         return
 
     for key in gone:
         del well.projects[key]
     well.fixes = [r for r in well.fixes if r["project"] not in gone]
     for key, project in well.projects.items():
-        project["tests"] = tests[key]
+        if key in tests:
+            project["tests"] = tests[key]
     for number, repository in enumerate(todo, 1):
-        well.show(("urd", number - 1, len(todo), repository["name"]))
+        well.now("urd", number - 1, len(todo), repository["name"])
         key = str(repository["id"])
         before = serious(well.projects.get(key))
-        well.projects[key] = check(repository, github, well.projects.get(key), well.settings)
+        new = check(repository, github, well.projects.get(key), well.settings)
+        well.projects.setdefault(key, {}).update(new)  # the other fields belong to the others
         now = serious(well.projects[key])
         if new := now - before:
             well.log(repository["name"], f"{report.count(len(new), 'new serious problem')} found")
         if not well.projects[key]["unfinished"] and (solved := before - now):
             well.log(repository["name"], f"{report.count(len(solved), 'serious problem')} solved")
         well.projects[key]["tests"] = tests[key]
-        well.save()  # after each project, so a run that is cut off loses little
+        well.save()  # after each project, so the others can start with it
+        well.pass_on("urd")
         print(f"Checked {number} of {len(todo)}")
     if everything:
         well.state["all_checked"] = datetime.now(UTC).isoformat()
     if todo:
         well.did("urd", f"checked {report.count(len(todo), 'project')}")
-    well.finish()
-    well.tell_workflow()
+    well.finish("urd")
+    well.pass_on("urd")

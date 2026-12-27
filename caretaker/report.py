@@ -6,9 +6,9 @@ from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
 NORNS = {
-    "urd": ("Urd", "Finds problems", "is scanning"),
-    "verdandi": ("Verdandi", "Writes fixes", "is writing fixes"),
-    "skuld": ("Skuld", "Tests, rejects and merges fixes", "is testing fixes"),
+    "urd": ("Urd", "Finds problems"),
+    "verdandi": ("Verdandi", "Writes fixes"),
+    "skuld": ("Skuld", "Tests, rejects and merges fixes"),
 }
 NAMES = {
     "library": "Library",
@@ -31,6 +31,12 @@ HEARTBEAT = timedelta(minutes=50)  # with a run every 10 minutes, the page is ne
 
 def count(number: int, word: str) -> str:
     return f"{number} {word}" if number == 1 else f"{number} {word.replace('fix', 'fixe')}s"
+
+
+def working(state: dict, norn: str, now: datetime) -> dict | None:
+    """Return what a Norn is doing. After 3 hours without a sign she was cut off."""
+    doing = state["norns"].get(norn, {}).get("now")
+    return doing if doing and now - datetime.fromisoformat(doing["since"]) < timedelta(hours=3) else None
 
 
 def needs_heartbeat(page: str | None, now: datetime) -> bool:
@@ -161,37 +167,43 @@ def page(
     token_expires: datetime | None,
     zone: str = "UTC",
     runs: str = "",
-    progress: tuple[str, int, int, str] | None = None,
+    queue: dict[str, int] | None = None,
 ) -> str:
-    """`progress` is (Norn, projects done, projects to do, the project now) while one of them works."""
+    """`queue` says how much waits for a Norn."""
 
     def local(moment: datetime) -> str:
         return f"{moment.astimezone(ZoneInfo(zone)):%d %B, %H:%M}"
 
     projects = sorted(state["projects"].values(), key=lambda p: p["name"].lower())
     lines = [f"<!-- seen {now.isoformat()} -->", "# Project status", ""]
-    if progress:
-        norn, done, total, name = progress
-        bar = "█" * (20 * done // total) + "░" * (20 - 20 * done // total)
-        lines += [f"## 🔵 {NORNS[norn][0]} {NORNS[norn][2]}: {done} of {total} projects done", ""]
-        lines += [f"`{bar}` Now working on **{name}**.", ""]
-        lines += [f"Updated {local(now)}. Testing the fixes for one project can take up to an hour."]
+    busy = {key: doing for key in NORNS if (doing := working(state, key, now))}
+    if busy:
+        names = [NORNS[key][0] for key in busy]
+        who = " and ".join([", ".join(names[:-1]), names[-1]] if names[1:] else names)
+        lines += [f"## 🔵 {who} {'are' if names[1:] else 'is'} working", "", f"Updated {local(now)}."]
     else:
-        lines += ["## 🟢 Online, nothing running", "", f"Last sign of life: {local(now)}."]
+        lines += ["## 🟢 Online, all Norns are resting", "", f"Last sign of life: {local(now)}."]
         lines += ["Urd looks for changes about every 10 minutes and updates this time about once an hour."]
     lines += [
         f"If this time is more than 3 hours old, the agent has stopped: see [its runs]({runs}).",
         "",
-        "| Norn | Job | Last work |",
-        "| --- | --- | --- |",
+        "| Norn | Job | Now | Waiting for her | Last work |",
+        "| --- | --- | --- | --- | --- |",
     ]
     unread = sum(len(p.get("unread", [])) for p in projects)
-    for key, (name, job, _) in NORNS.items():
-        last = state.get("norns", {}).get(key)
-        did = f"{local(datetime.fromisoformat(last['when']))}: {last['did']}" if last else "Nothing yet"
+    for key, (name, job) in NORNS.items():
+        last = state["norns"].get(key, {})
+        did = (
+            f"{local(datetime.fromisoformat(last['when']))}: {last['did']}"
+            if "did" in last
+            else "Nothing yet"
+        )
+        doing = busy.get(key)
+        at = f"🔵 {cell(doing['name'])} ({doing['done'] + 1} of {doing['total']})" if doing else "😴 Resting"
+        waits = str((queue or {}).get(key, 0)) if key != "urd" else ""
         if key == "verdandi" and unread:
-            did += f". {count(unread, 'file')} still to read"
-        lines.append(f"| {'🔵 ' if progress and progress[0] == key else ''}{name} | {job} | {did} |")
+            waits += f", {count(unread, 'file')} to read"
+        lines.append(f"| {name} | {job} | {at} | {waits} | {did} |")
     lines.append("")
     if token_expires and token_expires - now < timedelta(days=14):
         lines += [

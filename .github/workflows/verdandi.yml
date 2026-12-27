@@ -1,0 +1,32 @@
+# Writes fixes. Another Norn starts her when something waits for her, so she rests when her queue is empty.
+name: Verdandi
+
+on: workflow_dispatch
+
+permissions:
+  actions: write # to start the other Norns
+  contents: read
+
+# One Verdandi at a time. A second start waits until the first is done.
+concurrency: verdandi
+
+jobs:
+  verdandi: # writes fixes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: Make a user without rights, to run a library's setup code
+        run: sudo useradd --create-home sandbox
+      - name: Work
+        env:
+          CARETAKER_TOKEN: ${{ secrets.CARETAKER_TOKEN }}
+          WAKE_TOKEN: ${{ github.token }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
+          SANDBOX_USER: sandbox
+        run: uv run --locked --no-dev python -m caretaker verdandi

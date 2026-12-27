@@ -2,8 +2,10 @@
 
 import base64
 import os
+import random
 import subprocess
 import time
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import quote
@@ -118,13 +120,23 @@ class GitHub:
             return base64.b64decode(blob["content"]).decode(), body["sha"]
         return base64.b64decode(body["content"]).decode(), body["sha"]
 
-    def write_file(self, full_name: str, path: str, text: str, message: str, branch: str = "") -> None:
-        # Right after a save, GitHub can still hand out the version before it, and then refuses the next one.
-        for wait in (1, 2, 4, 8, 0):
+    def write_file(
+        self,
+        full_name: str,
+        path: str,
+        text: str | Callable[[str | None], str],
+        message: str,
+        branch: str = "",
+    ) -> None:
+        """Save a file. `text` can also be a function that makes the new text from the one that is there."""
+        # GitHub refuses a save when another Norn saved at the same time, and sometimes hands out the version
+        # before the last one. Then the new text is made again from what is there now.
+        for wait in (1, 2, 4, 8, 16, 0):
             old, version = self.read_file(full_name, path, branch)
-            if old == text:
+            new = text if isinstance(text, str) else text(old)
+            if old == new:
                 return
-            body = {"message": message, "content": base64.b64encode(text.encode()).decode()}
+            body = {"message": message, "content": base64.b64encode(new.encode()).decode()}
             if branch:
                 body["branch"] = branch
             if version:
@@ -132,7 +144,7 @@ class GitHub:
             response = self.request("PUT", f"/repos/{full_name}/contents/{quote(path)}", json=body)
             if response.status_code != 409 or not wait:
                 break
-            time.sleep(wait)
+            time.sleep(wait * random.uniform(0.5, 1.5))  # noqa: S311 - not for security
         response.raise_for_status()
 
     def delete_file(self, full_name: str, path: str, message: str) -> None:

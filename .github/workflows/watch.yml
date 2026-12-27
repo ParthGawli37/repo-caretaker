@@ -1,4 +1,6 @@
-name: Watch
+# The three Norns are three workflows that run at the same time. Each has only the keys it needs, takes work from her
+# queue and wakes the next one. The queues are in the private reports repository, never in this public one.
+name: Urd
 
 on:
   schedule:
@@ -11,23 +13,19 @@ on:
         default: false
 
 permissions:
+  actions: write # to start the other Norns
   contents: read
 
-# One run at a time, so two runs never write the status page together.
-concurrency: watch
+# One Urd at a time.
+concurrency: urd
 
 env:
   ALL: ${{ inputs.everything && '--all' || '' }}
 
-# Three jobs, so each Norn gets only the keys it needs. What they share goes through the private reports repository,
-# never through this public one. The outputs hold only counts.
 jobs:
   urd: # finds problems
     runs-on: ubuntu-24.04
     timeout-minutes: 60
-    outputs:
-      verdandi: ${{ steps.scan.outputs.verdandi || steps.look.outputs.verdandi }}
-      skuld: ${{ steps.scan.outputs.skuld || steps.look.outputs.skuld }}
     steps:
       - name: Is the token there?
         id: setup
@@ -47,6 +45,7 @@ jobs:
         if: steps.setup.outputs.ready
         env:
           CARETAKER_TOKEN: ${{ secrets.CARETAKER_TOKEN }}
+          WAKE_TOKEN: ${{ github.token }}
         run: uv run --locked --no-dev python -m caretaker look $ALL
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: steps.look.outputs.urd > 0
@@ -61,51 +60,5 @@ jobs:
         if: steps.look.outputs.urd > 0
         env:
           CARETAKER_TOKEN: ${{ secrets.CARETAKER_TOKEN }}
+          WAKE_TOKEN: ${{ github.token }}
         run: uv run --locked --no-dev python -m caretaker urd $ALL
-
-  verdandi: # writes fixes
-    needs: [urd]
-    if: needs.urd.outputs.verdandi > 0
-    runs-on: ubuntu-24.04
-    timeout-minutes: 90
-    outputs:
-      skuld: ${{ steps.work.outputs.skuld }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-      - name: Make a user without rights, to run a library's setup code
-        run: sudo useradd --create-home sandbox
-      - name: Work
-        id: work
-        env:
-          CARETAKER_TOKEN: ${{ secrets.CARETAKER_TOKEN }}
-          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
-          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
-          NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
-          SANDBOX_USER: sandbox
-        run: uv run --locked --no-dev python -m caretaker verdandi
-
-  skuld: # tests, rejects, opens pull requests and merges
-    needs: [urd, verdandi]
-    if: ${{ !cancelled() && needs.urd.result == 'success' && (needs.verdandi.outputs.skuld || needs.urd.outputs.skuld) > 0 }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 150
-    outputs:
-      skuld: ${{ steps.work.outputs.skuld }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-      - name: Install programs that the projects need
-        run: sudo apt-get update -q && sudo apt-get install -qy tesseract-ocr
-      - name: Make a user without rights, to run the projects' tests
-        run: sudo useradd --create-home sandbox
-      - name: Work
-        id: work
-        env:
-          CARETAKER_TOKEN: ${{ secrets.CARETAKER_TOKEN }}
-          SANDBOX_USER: sandbox
-        run: uv run --locked --no-dev python -m caretaker skuld

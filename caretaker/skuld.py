@@ -22,7 +22,7 @@ from caretaker.well import Well
 MAX_OPEN = 3
 MOST_MERGES = 3  # per project in 7 days, so a chain of fixes can't run on without the owner
 MOST_LINES = 5
-BUILD_TIME = timedelta(minutes=60)  # after that, the next run goes on with the other projects
+LONGEST = timedelta(minutes=100)  # after that, the next run goes on
 CHECKS_START = timedelta(minutes=5)  # GitHub needs a moment before its checks show up
 SENSITIVE = re.compile(
     r"auth|login|passw|secret|token|credential|api.?key|private.?key|session|cookie|crypt|hash|jwt|permission|"
@@ -109,9 +109,8 @@ def judge(github: GitHub, well: Well, key: str, record: dict, folder: Path) -> N
             if record["url"]:
                 well.mark(record, "yours", "the same file changed in the project")
                 return
-            # Written for old code: Verdandi reads the file again.
+            # Written for old code. Urd sees the change too, so Verdandi reads these files again.
             well.mark(record, "thrown", "the project changed in the meantime")
-            project.update(for_verdandi=True, unread=[*project.get("unread", []), *fix.files])
             return
     owner = project["full_name"].split("/")[0]
     if not record["url"]:
@@ -194,36 +193,37 @@ def follow(github: GitHub, well: Well, record: dict) -> None:
     well.mark(record, "merged")
 
 
-def build(github: GitHub, well: Well) -> int:
-    """Look whether the projects that Urd checked can still be installed and built."""
-    keys = [key for key, project in well.projects.items() if project.get("try_start")]
-    start = datetime.now(UTC)
-    for number, key in enumerate(keys):
-        if datetime.now(UTC) - start > BUILD_TIME:
-            return number
-        project = well.projects[key]
-        well.show(("skuld", number, len(keys), project["name"]))
-        with tempfile.TemporaryDirectory() as temporary:
-            folder = Path(temporary) / "project"
-            try:
-                clone(project["clone_url"], github.token, folder)
-            except subprocess.SubprocessError:
-                continue  # the next run tries again
-            project["start"] = [f.as_dict() for f in starts.check(folder)]
-        project["try_start"] = False
-        well.save()
-        print(f"Built {number + 1} of {len(keys)}")
-    return len(keys)
+def queue(well: Well) -> dict[str, set[tuple]]:
+    """Return what waits for her, for each project. Fixes come before projects to build."""
+    items: dict[str, set[tuple]] = {}
+    for r in well.fixes:
+        if r["status"] in ("written", "proven") and r["project"] in well.projects:
+            items.setdefault(r["project"], set()).add((r["id"], r["tries"]))
+    for key, project in well.projects.items():
+        if well.to_build(project):
+            items.setdefault(key, set()).add(("build", project["checked"]))
+    return items
 
 
 def work(github: GitHub, well: Well) -> None:
-    for record in [r for r in well.fixes if r["status"] in ("waiting", "yours")]:
+    """Take one project after the other from the queue, also what comes in meanwhile, but nothing twice."""
+    for record in [
+        r for r in well.fixes if r["status"] in ("waiting", "yours") and r["project"] in well.projects
+    ]:
         follow(github, well, record)
-    keys = sorted({r["project"] for r in well.fixes if r["status"] in ("written", "proven")})
-    tested = 0
-    for number, key in enumerate(keys, 1):
+    start, seen, done, tested, built = datetime.now(UTC), set(), set(), 0, 0
+    while datetime.now(UTC) - start < LONGEST:
+        waiting = {key: items for key, items in queue(well).items() if items - seen}
+        if not waiting:
+            break
+        key = next(iter(waiting))
         project = well.projects[key]
-        well.show(("skuld", number - 1, len(keys), project["name"]))
+        well.now("skuld", len(done), len(done | waiting.keys()), project["name"])
+        seen |= waiting[key]
+        done.add(key)
+        if key not in well.projects:
+            continue
+        checked = project["checked"] if well.to_build(project) else None
         with tempfile.TemporaryDirectory() as temporary:
             folder = Path(temporary) / "project"
             try:
@@ -232,14 +232,20 @@ def work(github: GitHub, well: Well) -> None:
                 continue  # the next run tries again
             for record in [r for r in well.fixes if r["project"] == key]:
                 if record["status"] in ("written", "proven"):
+                    seen.add((record["id"], record["tries"]))
                     tested += record["status"] == "written"
                     judge(github, well, key, record, folder)
                     well.save()
-        print(f"Worked on {number} of {len(keys)}")
-    built = build(github, well)
-    did = [report.count(tested, "fix")] if tested else []
-    did += [report.count(built, "project")] if built else []
+                    well.pass_on("skuld")
+            if checked:
+                project["start"] = [f.as_dict() for f in starts.check(folder)]
+                project["built_for"] = checked
+                built += 1
+                well.save()
+        print(f"Worked on {report.count(len(done), 'project')}")
+    did = [f"tested {report.count(tested, 'fix')}"] if tested else []
+    did += [f"tried to build {report.count(built, 'project')}"] if built else []
     if did:
-        well.did("skuld", f"tested {' and '.join(did)}")
-    well.finish()
-    well.tell_workflow()
+        well.did("skuld", " and ".join(did))
+    well.finish("skuld")
+    well.pass_on("skuld")
