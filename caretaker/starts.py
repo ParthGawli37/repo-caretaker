@@ -59,7 +59,10 @@ def last_error(output: str) -> str:
 
 def check(folder: Path) -> list[Finding]:
     found = []
-    for place in places(folder):
+    if not (chosen := places(folder)):
+        advice = "I only know Python, Maven and npm projects"
+        return [Finding("start", "low", "The project", "I could not try to build it", advice)]
+    for place in chosen:
         kit = prove.tool(place)
         where = "The project" if place == folder else place.name
         commands = [kit.prepare, kit.build]
@@ -70,6 +73,8 @@ def check(folder: Path) -> list[Finding]:
             commands.append(f"{start} -c {shlex.quote(IMPORTS)}")
         results, output = prove.attempt(place, {}, commands, 4000)
         if OUR_FAULT.search(output) and not all(results):
+            title = "I could not try to build it on this computer"
+            found.append(Finding("start", "low", where, title, last_error(output)))
             continue
         if not results[0]:
             title = "Its libraries can't be installed any more"

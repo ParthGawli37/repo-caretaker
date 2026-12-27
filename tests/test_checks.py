@@ -191,7 +191,7 @@ def test_one_check_that_fails_does_not_stop_the_others(make, monkeypatch):
         ([True, False, False], "SyntaxError: bad\nerror here", "high"),
         ([True, True, True], "MISSING pygame", "medium"),
         ([True, True, True], "MISSING ", None),
-        ([False, False, False], "fatal error: portaudio.h: No such file", None),
+        ([False, False, False], "fatal error: portaudio.h: No such file", "low"),
     ],
 )
 def test_reports_what_stops_a_project_and_not_what_this_computer_lacks(
@@ -211,3 +211,8 @@ def test_finds_imports_that_are_missing(make):
     folder = make(files={"main.py": code, "helper.py": ""})
     done = subprocess.run(["python3", "-c", starts.IMPORTS], cwd=folder, capture_output=True, text=True)
     assert done.stdout.strip() == "MISSING nothere"
+
+
+def test_says_when_it_does_not_know_how_to_build_a_project(make):
+    [found] = starts.check(make(files={"Main.kt": ""}))
+    assert found.severity == "low" and "could not try" in found.title

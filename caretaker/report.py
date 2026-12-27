@@ -14,7 +14,7 @@ NAMES = {
     "library": "Library",
     "key": "Leaked key",
     "code": "Risky code",
-    "start": "Does not start",
+    "start": "Installing and building",
     "private": "Private data",
     "workflow": "Workflow",
     "old": "Out of date",
