@@ -128,7 +128,21 @@ def main(arguments: list[str]) -> int:
     gone = state["projects"].keys() - {str(p["id"]) for p in projects}
     print(f"{len(projects)} projects, {len(todo)} to check")
 
+    def show(progress: tuple[int, int, str] | None = None) -> None:
+        runs = f"https://github.com/{os.environ.get('GITHUB_REPOSITORY', '')}/actions/workflows/watch.yml"
+        now = datetime.now(UTC)
+        text = report.page(state, now, github.token_expires, settings["time_zone"], runs, progress)
+        github.write_file(reports, "README.md", text, "Update the project status")
+
+    def save() -> None:
+        text = json.dumps(state, indent=1, sort_keys=True) + "\n"
+        github.write_file(reports, "state.json", text, "Save the state")
+
     if command == "changed":
+        if not (todo or gone or news) and report.needs_heartbeat(
+            github.read_file(reports, "README.md")[0], datetime.now(UTC)
+        ):
+            show()
         if output := os.environ.get("GITHUB_OUTPUT"):
             with open(output, "a") as file:
                 file.write(f"count={len(todo) + len(gone) + len(news)}\n")
@@ -136,20 +150,19 @@ def main(arguments: list[str]) -> int:
 
     for key in gone:
         del state["projects"][key]
-    for number, project in enumerate(todo, 1):
-        key = str(project["id"])
-        state["projects"][key] = check(project, github, state["projects"].get(key), ai, settings)
-        print(f"Checked {number} of {len(todo)}")
-
     for key, project in state["projects"].items():
         project["tests"] = tests[key]
+    todo.sort(key=lambda p: p["name"] in settings["fix"])  # fixing takes long, so the quick scans come first
+    for number, project in enumerate(todo, 1):
+        show((number - 1, len(todo), project["name"]))
+        key = str(project["id"])
+        state["projects"][key] = check(project, github, state["projects"].get(key), ai, settings)
+        state["projects"][key]["tests"] = tests[key]
+        save()  # after each project, so a run that is cut off loses little
+        print(f"Checked {number} of {len(todo)}")
 
-    text = report.page(state, datetime.now(UTC), github.token_expires)
-    github.write_file(reports, "README.md", text, "Update the project status")
-    # Saved last: if the page could not be written, the next run does the work again.
-    github.write_file(
-        reports, "state.json", json.dumps(state, indent=1, sort_keys=True) + "\n", "Save the state"
-    )
+    show()
+    save()
     return 0
 
 

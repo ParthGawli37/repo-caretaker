@@ -7,6 +7,9 @@ fix = ["FakeStore-API-Automation", "docintel-platform"]
 # The private repository that holds the status page. Findings are written only there.
 reports = "caretaker-reports"
 
+# The time zone of the status page.
+time_zone = "Asia/Kolkata"
+
 # Folders to leave out of a project. The sample has its problems on purpose.
 [skip]
 repo-caretaker = ["sample/"]

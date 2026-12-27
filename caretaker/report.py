@@ -1,9 +1,19 @@
 """Turns the saved state into the status page."""
 
+import re
 from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 
 NAMES = {"library": "Library", "key": "Leaked key", "code": "Risky code"}
 ORDER = {"high": 0, "medium": 1, "low": 2}
+
+
+HEARTBEAT = timedelta(minutes=50)  # with a run every 10 minutes, the page is never older than about an hour
+
+
+def needs_heartbeat(page: str | None, now: datetime) -> bool:
+    seen = re.search(r"<!-- seen (\S+) -->", page or "")
+    return not seen or now - datetime.fromisoformat(seen[1]) > HEARTBEAT
 
 
 def status(project: dict) -> str:
@@ -36,16 +46,37 @@ def details(project: dict) -> str:
     return "\n".join(lines)
 
 
-def page(state: dict, now: datetime, token_expires: datetime | None) -> str:
+def page(
+    state: dict,
+    now: datetime,
+    token_expires: datetime | None,
+    zone: str = "UTC",
+    runs: str = "",
+    progress: tuple[int, int, str] | None = None,
+) -> str:
+    """`progress` is (projects done, projects to check, the one being checked) while a scan is running."""
     projects = sorted(state["projects"].values(), key=lambda p: p["name"].lower())
-    lines = ["# Project status", ""]
+    time = f"{now.astimezone(ZoneInfo(zone)):%d %B, %H:%M}"
+    lines = [f"<!-- seen {now.isoformat()} -->", "# Project status", ""]
+    if progress:
+        done, total, name = progress
+        bar = "█" * (20 * done // total) + "░" * (20 - 20 * done // total)
+        lines += [f"## 🔵 Scanning now: {done} of {total} done", "", f"`{bar}` Now checking **{name}**.", ""]
+        lines += [f"Updated {time}. Writing and testing fixes for one project can take up to an hour."]
+    else:
+        lines += ["## 🟢 Online, no scan running", "", f"Last sign of life: {time}."]
+        lines += ["It looks for changes about every 10 minutes and updates this time about once an hour."]
+    lines += [
+        f"If this time is more than 3 hours old, the agent has stopped: see [its runs]({runs}).",
+        "",
+    ]
     if token_expires and token_expires - now < timedelta(days=14):
         lines += [
             f"> ⚠️ The caretaker's GitHub token ends on {token_expires:%d %B %Y}. Make a new one before then.",
             "",
         ]
     lines += [
-        f"{len(projects)} projects. Last change on this page: {now:%d %B %Y, %H:%M} UTC.",
+        f"{len(projects)} projects checked so far.",
         "",
         "| Project | Status | High | Medium | Low | Tests on GitHub |",
         "| --- | --- | --- | --- | --- | --- |",

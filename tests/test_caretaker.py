@@ -104,6 +104,39 @@ def test_leaves_out_forks_archived_empty_and_its_own_reports(start):
     assert "1 projects, 0 to check" in start(fake, "scan")[1]
 
 
+def test_shows_how_far_a_scan_is_and_that_it_is_online(start):
+    fake = FakeGitHub([repository(1, "alpha"), repository(2, "beta")])
+    pages = []
+    write = GitHub.write_file
+
+    def watch(self, name, path, text, *rest):
+        pages.append(text)
+        write(self, name, path, text, *rest)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(GitHub, "write_file", watch)
+        start(fake, "scan")
+    assert "Scanning now: 0 of 2 done" in pages[0] and "Now checking **alpha**" in pages[0]
+    assert any("Scanning now: 1 of 2 done" in page and "| alpha |" in page for page in pages)
+    assert "Online, no scan running" in fake.files["README.md"]
+
+
+def test_gives_a_sign_of_life_once_an_hour(start):
+    fake = FakeGitHub([repository(1, "alpha")])
+    start(fake, "scan")
+    before = fake.files["README.md"]
+    start(fake, "changed")
+    assert fake.files["README.md"] == before
+    fake.files["README.md"] = "<!-- seen 2026-01-01T00:00:00+00:00 -->\n"
+    start(fake, "changed")
+    assert "| alpha |" in fake.files["README.md"]
+
+
+def test_shows_the_time_in_my_time_zone():
+    page = report.page({"projects": {}}, NOW, None, "Asia/Kolkata")
+    assert "27 December, 14:30" in page
+
+
 def test_forgets_a_deleted_project(start):
     fake = FakeGitHub([repository(1, "alpha")])
     start(fake, "scan")

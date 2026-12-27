@@ -13,6 +13,11 @@ It checks each project for:
 About every 10 minutes it looks for new commits and new projects. Every Monday it checks everything again, because new
 flaws are found in old libraries. Everything it finds goes on a private status page.
 
+## Is it running?
+
+The top of the status page shows it: 🔵 with a progress bar while it scans, 🟢 when it is online and waiting, and the
+last time it was awake. If that time is more than 3 hours old, it has stopped. **Actions > Watch** shows every run.
+
 ## How it fixes a problem
 
 1. **Libraries:** it moves a library with a known flaw to the nearest safe version, or to the newest
