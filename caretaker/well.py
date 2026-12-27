@@ -1,6 +1,7 @@
 """The Well: what the three Norns share. It lives in the private reports repository.
 
-README.md is the short front page. projects/ has a page for each project, and history/ a file for each month.
+README.md is the short front page. private.toml holds the choices about private data. projects/ has a
+page for each project, and history/ a file for each month.
 `state.json` holds the projects and what each Norn did last. `fixes.json` holds every fix and how far it is:
 
 written     Verdandi wrote it, Skuld must test it
@@ -23,6 +24,7 @@ import copy
 import hashlib
 import json
 import os
+import tomllib
 import uuid
 from datetime import UTC, datetime, timedelta
 from urllib.parse import unquote
@@ -106,10 +108,13 @@ def dump(data: object) -> str:
 
 class Well:
     def __init__(self, github: GitHub, settings: dict):
-        self.github, self.settings = github, settings
+        self.github = github
         self.place = f"{os.environ['GITHUB_REPOSITORY_OWNER']}/{settings['reports']}"
         if not github.get(f"/repos/{self.place}")["private"]:
             raise PermissionError("The reports repository is public. Make it private first.")
+        # Which projects hold private data is not for this public repository, so that choice is kept there.
+        text, _ = github.read_file(self.place, "private.toml")
+        self.settings = {"clean": [], "leave": []} | settings | (tomllib.loads(text) if text else {})
         text, _ = github.read_file(self.place, "state.json")
         self.state = read_state(text)
         text, _ = github.read_file(self.place, "fixes.json")
@@ -154,7 +159,10 @@ class Well:
 
     def ready(self, project: dict) -> bool:
         """Say whether Verdandi can work on a project now. When every AI service is full, she waits."""
-        if project["name"] not in self.settings["fix"] or "checked" not in project:
+        if (
+            project["name"] not in [*self.settings["fix"], *self.settings["clean"]]
+            or "checked" not in project
+        ):
             return False
         work = project.get("written_for") != project["checked"] or project.get("unread")
         return bool(work) and project.get("ai_after", "") < datetime.now(UTC).isoformat()

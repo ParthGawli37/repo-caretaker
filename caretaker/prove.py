@@ -141,7 +141,7 @@ def run(command: str, folder: Path, keep: int | None = 2000) -> tuple[bool, str]
 
 
 def attempt(
-    project: Path, files: dict[str, str], commands: list[str], keep: int | None = 2000
+    project: Path, files: dict[str, str | None], commands: list[str], keep: int | None = 2000
 ) -> tuple[list[bool], str]:
     """Run commands in a fresh copy of the project with some files replaced, until one fails."""
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temporary:
@@ -151,6 +151,9 @@ def attempt(
             path = inside(folder, name)
             if not path:  # a link that leads out of the project
                 return [False] * len(commands), ""
+            if text is None:
+                path.unlink(missing_ok=True)
+                continue
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(text)
         if user := os.environ.get("SANDBOX_USER"):
@@ -177,6 +180,8 @@ def crashed(output: str, fix: Fix) -> bool:
 
 def prove(project: Path, fix: Fix) -> Proof:
     kit = tool(project)
+    if fix.kind == "private":
+        return prove_private(project, fix, kit)
     if not kit:
         return Proof(False, "I don't know how to run this kind of project")
     if fix.kind == "code":
@@ -208,6 +213,19 @@ def prove_code(project: Path, fix: Fix, kit: Tool) -> Proof:
         )
     fix.failure = f"With your change the tests fail:\n{output}"
     return Proof(False, "the tests fail after the change")
+
+
+def prove_private(project: Path, fix: Fix, kit: Tool | None) -> Proof:
+    """The owner always decides about private data, so this says what was tested and rarely says no."""
+    if not kit:
+        return Proof(True, "Not tested: I don't know how to run this kind of project.")
+    commands = [kit.prepare, kit.test or kit.build]
+    what = "All tests pass" if kit.test else "This project has no tests. It still builds"
+    if all(attempt(project, fix.files, commands)[0]):
+        return Proof(True, f"{what} with the change.")
+    if all(attempt(project, {}, commands)[0]):
+        return Proof(False, "it breaks the project")
+    return Proof(True, "Not tested: the project already fails here without this change.")
 
 
 def prove_library(project: Path, fix: Fix, kit: Tool) -> Proof:

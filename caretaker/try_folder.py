@@ -67,7 +67,9 @@ def save(file: Path, folder: Path, fix: verdandi.Fix, text: str) -> None:
     for name, after in (fix.files | ({fix.test[0]: fix.test[1]} if fix.test else {})).items():
         path = folder / name
         before = path.read_text().splitlines() if path.exists() else []
-        lines += difflib.unified_diff(before, after.splitlines(), f"a/{name}", f"b/{name}", lineterm="")
+        lines += difflib.unified_diff(
+            before, (after or "").splitlines(), f"a/{name}", f"b/{name}", lineterm=""
+        )
     file.write_text("\n".join([*lines, "```", ""]))
 
 

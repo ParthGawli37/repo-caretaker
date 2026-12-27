@@ -11,7 +11,8 @@ It checks each project for:
 - tests that fail on GitHub
 - projects that can't be installed or built any more, tried in the same locked area as the tests
 - languages without security updates, and libraries that are a main version behind
-- private data: phone numbers, email addresses, databases and saved logins. The report says where, never what
+- private data: phone numbers, email addresses, databases and saved logins, also in old commits. The report says
+  where, never what
 - GitHub workflows that may do too much
 - small things: a missing README, licence, `.gitignore` or tests, README commands for files that are gone, broken
   links, unused, copied or very long code ([Ruff](https://github.com/astral-sh/ruff),
@@ -52,6 +53,19 @@ others. When her queue is empty she rests: nothing runs and no AI is used.
 4. **Pull request:** it says what was wrong, what changed and what was tested. At most 3 are open per project.
 
 Only the projects under `fix` in `settings.toml` get fixes.
+
+## Taking out private data
+
+For the projects under `clean` in `private.toml` in the private repository, Verdandi also suggests a pull request that
+puts placeholders in the place of phone numbers and email addresses, and takes databases, saved logins and key files out of Git. It follows fixed
+rules without AI, and it always waits for me. Old commits still hold the data, because the agent never rewrites history.
+
+To show a project without its old commits, make a new, empty repository and run **Actions > Clean copy**. The agent puts
+a cleaned copy there with a single new commit. The project itself does not change. It stops if the new repository is not
+empty, or if the copy still holds a key or what looks like private data. Databases and recordings are never copied,
+because no search can tell what was said in them. A folder `examples/<project>` can hold example data to show instead.
+Projects under `leave` in the same file stay as they are, and the report does not mention their private data again.
+No search finds everything, such as names and places in a text, so read the copy before you share it.
 
 ## What Skuld may merge without me
 
@@ -130,6 +144,7 @@ uv run ruff check .
 | `caretaker/well.py` | What the Norns share, kept in the private repository |
 | `caretaker/scanners.py` | Runs the scanners and reads their results |
 | `caretaker/checks.py` | Urd's own checks |
+| `caretaker/clean.py`, `clean_copy.py` | Take out private data, and make a clean copy |
 | `caretaker/starts.py` | Tries whether a project can still be installed and built |
 | `caretaker/report.py` | Writes the front page and the project pages |
 | `caretaker/github.py` | Talks to GitHub |

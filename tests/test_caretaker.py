@@ -381,3 +381,12 @@ def test_checks_everything_again_after_a_week(start):
     assert "1 to check" in start(fake, "look")[1]
     assert "1 to check" in start(fake, "urd")[1]
     assert "0 to check" in start(fake, "urd")[1]
+
+
+def test_does_not_mention_private_data_that_the_owner_leaves(start):
+    fake = FakeGitHub([repository(1, "alpha"), repository(2, "beta")])
+    fake.files["private.toml"] = 'leave = ["alpha"]'
+    start(
+        fake, "urd", found=[scanners.Finding("private", "medium", "a.py:1", "Looks like a phone number", "")]
+    )
+    assert "phone" not in fake.files["projects/alpha.md"] and "phone" in fake.files["projects/beta.md"]

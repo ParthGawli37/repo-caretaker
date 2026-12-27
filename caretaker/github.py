@@ -13,15 +13,18 @@ from urllib.parse import quote
 import httpx
 
 
-def clone(address: str, token: str, folder: Path) -> None:
+def with_token(token: str) -> dict[str, str]:
     # The token goes in through the environment, so it is not saved in the copy or shown in a process list.
-    environment = {
+    return {
         **os.environ,
         "GIT_TERMINAL_PROMPT": "0",
         "GIT_CONFIG_COUNT": "1",
         "GIT_CONFIG_KEY_0": "url.https://x-access-token:" + token + "@github.com/.insteadOf",
         "GIT_CONFIG_VALUE_0": "https://github.com/",
     }
+
+
+def clone(address: str, token: str, folder: Path) -> None:
     command = [
         "git",
         "clone",
@@ -31,7 +34,7 @@ def clone(address: str, token: str, folder: Path) -> None:
         address,
         str(folder),
     ]
-    subprocess.run(command, env=environment, capture_output=True, check=True, timeout=600)  # noqa: S603
+    subprocess.run(command, env=with_token(token), capture_output=True, check=True, timeout=600)  # noqa: S603
 
 
 def git(folder: Path, *arguments: str) -> str | None:
@@ -147,8 +150,10 @@ class GitHub:
             time.sleep(wait * random.uniform(0.5, 1.5))  # noqa: S311 - not for security
         response.raise_for_status()
 
-    def delete_file(self, full_name: str, path: str, message: str) -> None:
-        _, version = self.read_file(full_name, path)
+    def delete_file(self, full_name: str, path: str, message: str, branch: str = "") -> None:
+        _, version = self.read_file(full_name, path, branch)
         if version:
             body = {"message": message, "sha": version}
+            if branch:
+                body["branch"] = branch
             self.request("DELETE", f"/repos/{full_name}/contents/{quote(path)}", json=body).raise_for_status()

@@ -35,8 +35,8 @@ The test must use only the libraries the project already uses. If the file has n
 class Fix:
     title: str
     why: str
-    kind: str  # "library" or "code"
-    files: dict[str, str] = field(default_factory=dict)  # path -> new text
+    kind: str  # "library", "code" or "private"
+    files: dict[str, str | None] = field(default_factory=dict)  # path -> new text, or None to delete it
     test: tuple[str, str] | None = None  # path and text of a new test
     found_by: str = ""
     other: "Fix | None" = None  # tried if this one breaks the project

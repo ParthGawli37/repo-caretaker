@@ -48,6 +48,8 @@ def check(repository: dict, github: GitHub, known: dict | None, settings: dict) 
             found, unfinished = [], ["download"]
     left_out = tuple(settings["skip"].get(repository["name"], ()))
     found = [f for f in found if not (left_out and f.where.startswith(left_out))]
+    if repository["name"] in settings["leave"]:  # the owner knows, and wants it as it is
+        found = [f for f in found if f.kind != "private"]
     same_push = known and known["pushed_at"] == repository["pushed_at"]
     new = {
         "name": repository["name"],

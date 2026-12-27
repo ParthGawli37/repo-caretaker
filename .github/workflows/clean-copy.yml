@@ -1,0 +1,36 @@
+# Puts a clean copy of a project, without old commits, into an empty repository. Only started by hand.
+name: Clean copy
+
+on:
+  workflow_dispatch:
+    inputs:
+      project:
+        description: The name of the project to copy. It is not changed
+        required: true
+      new_repository:
+        description: The name of a new, empty repository that you made (without a README)
+        required: true
+
+permissions:
+  contents: read
+
+concurrency: clean-copy
+
+jobs:
+  copy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/scanners
+          key: scanners-${{ hashFiles('install-scanners.sh') }}
+      - run: ./install-scanners.sh
+      - name: Copy
+        env:
+          CARETAKER_TOKEN: ${{ secrets.CARETAKER_TOKEN }}
+        run: uv run --locked --no-dev python -m caretaker.clean_copy

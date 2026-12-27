@@ -409,3 +409,15 @@ def test_verdandi_helps_with_a_fix_before_the_next_scan(world):
     world.files["state.json"] = json.dumps(state)
     [record], _ = run(world, "verdandi", answers=[found()])
     assert record["status"] == "written"
+
+
+def test_taking_out_private_data_always_waits_for_the_owner(world, project):
+    (project / "voice.db").write_text("hello")
+    (project / "me.py").write_text('PHONE = "+919812073465"\n')
+    commit(project, "Private")
+    settings = {"fix": [], "clean": ["shop"]}
+    [record], asked = run(world, "urd", "verdandi", "skuld", settings=settings)
+    assert record["status"] == "yours" and "really private" in record["reason"] and asked == []
+    files = world.branches["caretaker/" + record["fix"]["key"]]
+    assert files["me.py"] == 'PHONE = "+919999999999"\n' and "/voice.db" in files[".gitignore"]
+    assert "98120" not in world.pulls[0]["body"] + json.dumps(json.loads(world.files["fixes.json"]))

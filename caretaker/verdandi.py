@@ -6,7 +6,7 @@ import tempfile
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from caretaker import fixes, locks, prove, report
+from caretaker import clean, fixes, locks, prove, report
 from caretaker.ai import AI, NoModel
 from caretaker.fixes import Fix
 from caretaker.github import GitHub, clone, git, head
@@ -152,7 +152,11 @@ def new_fixes(well: Well, key: str, folder: Path, ai: AI | None, checked: str | 
         if not (left_out and n.startswith(left_out))
     ]
     findings = [Finding(**f) for f in project["findings"]]
-    written, unread, answered = write(folder, findings, names, ai)
+    written, unread, answered = [], [], True
+    if project["name"] in well.settings["fix"]:
+        written, unread, answered = write(folder, findings, names, ai)
+    if project["name"] in well.settings["clean"] and (cleaned := clean.fix(folder)):
+        written.append(cleaned)
     # Don't write what is already there, or what failed on this same code.
     old = {
         r["fix"]["key"] or r["fix"]["title"]

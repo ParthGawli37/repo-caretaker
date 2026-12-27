@@ -41,6 +41,8 @@ def big_step(old: str, new: str) -> bool:
 
 def why_ask(folder: Path, fix: Fix, proof: Proof) -> str | None:
     """Return why the owner must decide about this fix, or None if it is small and fully tested."""
+    if fix.kind == "private":
+        return "only you know what is really private"
     if not proof.full:
         return "it is not fully tested"
     if fix.kind == "library":
@@ -94,7 +96,10 @@ def open_pull(github: GitHub, project: dict, fix: Fix, body: str, commit: str) -
     name, ref = project["full_name"], branch(fix)
     github.post(f"/repos/{name}/git/refs", {"ref": f"refs/heads/{ref}", "sha": commit}, exists_ok=True)
     for path, text in (fix.files | ({fix.test[0]: fix.test[1]} if fix.test else {})).items():
-        github.write_file(name, path, text, plain(fix.title), ref)
+        if text is None:
+            github.delete_file(name, path, plain(fix.title), ref)
+        else:
+            github.write_file(name, path, text, plain(fix.title), ref)
     data = {"title": plain(fix.title), "head": ref, "base": project["default_branch"], "body": body}
     return github.post(f"/repos/{name}/pulls", data)
 

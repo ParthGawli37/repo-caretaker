@@ -5,6 +5,7 @@ None of them runs the project. A lookup that fails says nothing about the projec
 
 import json
 import re
+import subprocess
 import tomllib
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date
@@ -103,6 +104,7 @@ MADE_UP = re.compile(
 NOT_READ = re.compile(
     r"(lock|\.lock|\.min\.\w+|\.svg|\.csv\.map|\.map)$|(^|/)(package-lock\.json|pnpm-lock\.yaml|LICEN[SC]E)"
 )
+DATABASE = r"\.(db3?|sqlite3?|mdb|accdb|dump|rdb)$"
 LOGIN = "A file with a saved login"
 HOLDS_LOGIN = re.compile(r"token|cookie|passw|secret|auth|\bsid\b", re.IGNORECASE)
 PERSONAL = (
@@ -112,7 +114,7 @@ PERSONAL = (
         "high",
         "A file that can hold a private key",
     ),
-    (re.compile(r"\.(db|sqlite3?)$"), "medium", "A database, which can hold personal data"),
+    (re.compile(DATABASE), "medium", "A database, which can hold personal data"),
     (
         re.compile(r"(^|/)(cookies?|session|credentials)\.(txt|json|pkl)$"),
         "high",
@@ -126,35 +128,97 @@ def made_up_number(digits: str) -> bool:
     return len(set(digits)) <= 3 or len(steps - {-9, 9}) == 1
 
 
-def private_data(folder: Path) -> list[Finding]:
+def private_spots(line: str) -> list[tuple[int, int, str]]:
+    """Return where a line holds a phone number or an email address that does not look made up."""
+    line = re.sub(r"https?://\S+", lambda m: " " * len(m[0]), line)
+    spots = [
+        (*match.span(1), "phone")
+        for pattern in (PHONE, FOREIGN_PHONE)
+        for match in pattern.finditer(line)
+        if not made_up_number(re.sub(r"\D", "", match[1]))
+    ]
+    for match in EMAIL.finditer(line):
+        if not MADE_UP.search(match[0].lower()) and not match[2].endswith((".png", ".jpg", ".svg")):
+            spots.append((*match.span(), "email"))
+    return spots
+
+
+def personal_file(folder: Path, name: str) -> tuple[str, str] | None:
+    """Return how bad it is and what it is, if a file is private as a whole.
+
+    A search can't clear such a file: a spoken email address in a database looks like any other text.
+    """
+    if ".example." in Path(name).name:  # made to be shown
+        return None
+    for pattern, severity, title in PERSONAL:
+        if pattern.search(name) and (title != LOGIN or HOLDS_LOGIN.search(text(folder, name))):
+            return severity, title
+    return None
+
+
+def private_data(folder: Path, tests: bool = False) -> list[Finding]:
     """Find phone numbers, email addresses and personal files. The report never repeats what it found."""
     found = []
     for name in files(folder):
-        if is_test(name):
+        if is_test(name) and not tests:
             continue
-        for pattern, severity, title in PERSONAL:
-            if pattern.search(name) and (title != LOGIN or HOLDS_LOGIN.search(text(folder, name))):
-                advice = "If it is real, remove it, add it to .gitignore and change what was in it"
-                found.append(Finding("private", severity, name, f"{title} is in the project", advice))
+        if personal := personal_file(folder, name):
+            advice = "If it is real, remove it, add it to .gitignore and change what was in it"
+            found.append(Finding("private", personal[0], name, f"{personal[1]} is in the project", advice))
         if NOT_READ.search(name):
             continue
-        phones, emails = set(), set()
+        lines: dict[str, set[int]] = {"phone": set(), "email": set()}
         for number, line in enumerate(text(folder, name).splitlines(), 1):
-            line = re.sub(r"https?://\S+", "", line)
-            for match in [*PHONE.finditer(line), *FOREIGN_PHONE.finditer(line)]:
-                if not made_up_number(re.sub(r"\D", "", match[1])):
-                    phones.add(number)
-            for match in EMAIL.finditer(line):
-                if not MADE_UP.search(match[0].lower()) and not match[2].endswith((".png", ".jpg", ".svg")):
-                    emails.add(number)
-        for lines, one, many, severity in (
-            (phones, "a phone number", "phone numbers", "medium"),
-            (emails, "an email address", "email addresses", "low"),
+            for _, _, kind in private_spots(line):
+                lines[kind].add(number)
+        for kind, one, many, severity in (
+            ("phone", "a phone number", "phone numbers", "medium"),
+            ("email", "an email address", "email addresses", "low"),
         ):
-            if lines:
-                title = f"Looks like {one if len(lines) == 1 else f'{many} on {len(lines)} lines'}"
+            if at := lines[kind]:
+                title = f"Looks like {one if len(at) == 1 else f'{many} on {len(at)} lines'}"
                 advice = "Remove it if it is private"
-                found.append(Finding("private", severity, f"{name}:{min(lines)}", title, advice))
+                found.append(Finding("private", severity, f"{name}:{min(at)}", title, advice))
+    return found
+
+
+def old_private_data(folder: Path) -> list[Finding]:
+    """Find private data that is only in old commits. Everyone who can see the project can still read it."""
+    command = ["git", "-C", str(folder), "log", "-p", "-U0", "--no-color", "--no-ext-diff", "--format="]
+    try:
+        done = subprocess.run(command, capture_output=True, timeout=300)  # noqa: S603
+    except subprocess.TimeoutExpired as error:
+        raise ScanFailed("the old commits took too long") from error
+    if done.returncode != 0:
+        return []  # no commits
+    here = {(f.where.split(":")[0], f.title.split(" on ")[0]) for f in private_data(folder)}
+    places: dict[str, set[str]] = {"phone": set(), "email": set(), "file": set()}
+    now, name = set(files(folder)), ""
+    for line in done.stdout.decode(errors="replace").splitlines():
+        if line.startswith("diff --git "):
+            name = line.rsplit(" b/", 1)[-1]
+            private = ".example." not in name and any(
+                p.search(name) and title != LOGIN for p, _, title in PERSONAL
+            )
+            if private and name not in now:
+                places["file"].add(name)
+        elif line.startswith("+") and not line.startswith("+++") and not is_test(name):
+            if not NOT_READ.search(name) and not BUILT.intersection(Path(name).parts):
+                for _, _, kind in private_spots(line[1:]):
+                    places[kind].add(name)
+    found = []
+    for kind, one, many, severity in (
+        ("phone", "a phone number", "phone numbers", "medium"),
+        ("email", "an email address", "email addresses", "low"),
+        ("file", "a private file", "private files", "medium"),
+    ):
+        titles = (f"Looks like {one}", f"Looks like {many}")
+        old = sorted(n for n in places[kind] if not any((n, title) in here for title in titles))
+        if old:
+            shown = ", ".join(old[:3]) + (f" and {len(old) - 3} more" if old[3:] else "")
+            advice = f"From {shown}. Make the project private, or make a clean copy without old commits"
+            title = f"Old commits hold what looks like {one if len(old) == 1 else many}"
+            found.append(Finding("private", severity, "Old commits", title, advice))
     return found
 
 
@@ -427,6 +491,7 @@ def everything(folder: Path) -> tuple[list[Finding], list[str]]:
             "workflows": lambda: workflows(folder),
             "basics": lambda: basics(folder),
             "private data": lambda: private_data(folder),
+            "old private data": lambda: old_private_data(folder),
             "language versions": lambda: old_languages(folder, web),
             "library versions": lambda: old_libraries(folder, web),
             "README": lambda: readme(folder),
