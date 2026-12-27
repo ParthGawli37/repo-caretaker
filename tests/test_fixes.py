@@ -164,6 +164,14 @@ def test_throws_away_a_fix_that_breaks_other_tests():
     assert not good and "fail after" in reason
 
 
+def test_installs_the_libraries_that_the_tests_need(tmp_path):
+    file = tmp_path / "pyproject.toml"
+    file.write_text('[project]\nname = "a"\n[project.optional-dependencies]\ndev = []\nx = []\n')
+    assert prove.python_project(file) == " '.[dev]'"
+    file.write_text('[project]\nname = "a"\n[dependency-groups]\ntest = []\n')
+    assert prove.python_project(file) == " . --group test"
+
+
 def test_project_code_cannot_see_keys(monkeypatch, tmp_path):
     monkeypatch.setenv("GROQ_API_KEY", "hidden")
     assert prove.run('test -z "$GROQ_API_KEY" && test -n "$PATH"', tmp_path)

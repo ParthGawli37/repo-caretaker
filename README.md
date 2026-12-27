@@ -46,7 +46,11 @@ To leave out a project, add its name to `ignore` in `settings.toml`. Forks and a
 - What the AI answers is not trusted: a change must fit the file exactly, and it can't change existing tests.
 - The first line of the status page warns you two weeks before the token ends.
 
-## Try it on your computer
+## Try it
+
+Open **Actions > Try it on the sample > Run workflow**. It shows each fix it makes and changes nothing.
+
+Or try it on your computer:
 
 This tries a folder, changes nothing in it, and writes the fixes to `results`. The sample is a tiny shop with five
 planted problems.

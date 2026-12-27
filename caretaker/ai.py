@@ -21,6 +21,9 @@ SERVICES = [
     },
 ]
 
+# In tokens, thinking included. A model can think in circles, and Groq counts this in its limit per minute.
+LONGEST_ANSWER = 4000
+
 
 class NoModel(Exception):
     """No AI service could answer."""
@@ -59,6 +62,7 @@ class AI:
                 body = {
                     "model": self.model(service),
                     "temperature": 0,
+                    "max_tokens": LONGEST_ANSWER,
                     "messages": [
                         {"role": "system", "content": instructions},
                         {"role": "user", "content": question},

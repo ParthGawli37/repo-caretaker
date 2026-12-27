@@ -8,6 +8,7 @@ import os
 import shutil
 import subprocess
 import tempfile
+import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -29,6 +30,19 @@ def has_tests(folder: Path, *patterns: str) -> bool:
     return any(".git" not in p.parts for pattern in patterns for p in folder.rglob(pattern))
 
 
+def python_project(file: Path) -> str:
+    """Return what pip must install: the project and the libraries that its tests need."""
+    try:
+        settings = tomllib.loads(file.read_text())
+    except (tomllib.TOMLDecodeError, UnicodeDecodeError):
+        return " ."
+    names = ("dev", "test", "tests")
+    extras = [n for n in names if n in settings.get("project", {}).get("optional-dependencies", {})]
+    groups = [n for n in names if n in settings.get("dependency-groups", {})]
+    project = f" '.[{','.join(extras)}]'" if extras else " ."
+    return (project if "project" in settings else "") + "".join(f" --group {n}" for n in groups)
+
+
 def tool(folder: Path) -> Tool | None:
     if (folder / "pom.xml").exists():
         maven = "sh ./mvnw" if (folder / "mvnw").exists() else "mvn"
@@ -43,7 +57,7 @@ def tool(folder: Path) -> Tool | None:
         if (folder / "requirements.txt").exists():
             prepare += " -r requirements.txt"
         elif (folder / "pyproject.toml").exists():
-            prepare += " ."
+            prepare += python_project(folder / "pyproject.toml")
         place = "tests/test_caretaker_{n}.py" if (folder / "tests").is_dir() else "test_caretaker_{n}.py"
         test = (
             ". ../venv/bin/activate && python -m pytest -q"
