@@ -6,7 +6,7 @@ import time
 
 import httpx
 
-# From first choice to last. The first model a service still offers is used.
+# From first choice to last.
 SERVICES = [
     {
         "name": "Groq",
@@ -31,12 +31,24 @@ SERVICES = [
 
 # In tokens, thinking included. A model can think in circles, and Groq counts this in its limit per minute.
 LONGEST_ANSWER = 4000
+SHORTEST_ANSWER = 1500
+MINUTE = 7800  # Groq's free limit is 8,000 a minute
+LETTERS = 3.3  # in one token of code, about
 LONGEST_WAIT = 65  # seconds
 MOST_WAITS = 3
+ABOUT_THE_QUESTION = {400, 413, 422}  # too long, or the answer was not good JSON
 
 
 class NoModel(Exception):
     """No AI service could answer."""
+
+
+class NoAnswer(NoModel):
+    """The services work, but none could answer this question."""
+
+
+class Gone(Exception):
+    """A service has stopped offering a model."""
 
 
 class AI:
@@ -44,11 +56,15 @@ class AI:
         # A model on this computer can need many minutes for one answer.
         self.client = httpx.Client(timeout=3600 if "LOCAL_AI_URL" in os.environ else 120, transport=transport)
         self.used: str | None = None
+        # Each model has its own free limit, so a service is asked again with its next model.
         self.services = [
-            s | {"token": os.environ.pop(s["key"])} for s in SERVICES if os.environ.get(s["key"])
+            {"name": s["name"], "url": s["url"], "token": token, "wanted": model}
+            for s in SERVICES
+            if (token := os.environ.pop(s["key"], ""))
+            for model in s["models"]
         ]
         if local := os.environ.get("LOCAL_AI_URL"):  # such as Ollama: http://127.0.0.1:11434/v1
-            self.services.append({"name": "Local model", "url": local, "models": [], "token": "local"})
+            self.services.append({"name": "Local model", "url": local, "wanted": "", "token": "local"})
 
     def request(self, service: dict, method: str, path: str, **kwargs) -> dict:
         headers = {"Authorization": f"Bearer {service['token']}"}
@@ -64,20 +80,24 @@ class AI:
     def model(self, service: dict) -> str:
         if "model" not in service:
             offered = [m["id"] for m in self.request(service, "GET", "/models")["data"]]
-            wanted = [m for m in service["models"] if m in offered] or ([] if service["models"] else offered)
-            if not wanted:
-                raise ValueError("none of the chosen models is offered")
-            service["model"] = wanted[0]
+            wanted = [service["wanted"]] if service["wanted"] in offered else []
+            if not (wanted or (not service["wanted"] and offered)):
+                raise Gone("this model is not offered any more")
+            service["model"] = (wanted or offered)[0]
         return service["model"]
 
     def ask(self, instructions: str, question: str) -> dict:
         """Return the model's answer, which must be one JSON object."""
+        # Groq counts the longest allowed answer too, and refuses a question that goes over its minute.
+        asked = int((len(instructions) + len(question)) / LETTERS)
+        longest = max(SHORTEST_ANSWER, min(LONGEST_ANSWER, MINUTE - asked))
+        busy = False
         for service in list(self.services):
             try:
                 body = {
                     "model": self.model(service),
                     "temperature": 0,
-                    "max_tokens": LONGEST_ANSWER,
+                    "max_tokens": longest,
                     "messages": [
                         {"role": "system", "content": instructions},
                         {"role": "user", "content": question},
@@ -89,8 +109,18 @@ class AI:
                 result = json.loads(text[text.index("{") : text.rindex("}") + 1])
                 self.used = f"{service['name']}, {body['model']}"
                 return result
-            except httpx.HTTPError:
-                self.services.remove(service)  # full or down: don't ask it again in this run
+            except Gone:
+                self.services.remove(service)
+            except httpx.HTTPError as error:
+                status = getattr(getattr(error, "response", None), "status_code", None)
+                print(f"{service['name']}: {status or type(error).__name__}")
+                if status in ABOUT_THE_QUESTION:
+                    continue
+                busy = True
+                service["failed"] = service.get("failed", 0) + 1
+                lasting = status and status < 500  # full, or a wrong key
+                if lasting or service["failed"] > 1:
+                    self.services.remove(service)  # don't ask it again in this run
             except (ValueError, KeyError, IndexError, TypeError):
                 continue  # an answer that can't be read: the next service gets the question
-        raise NoModel
+        raise NoModel if busy or not self.services else NoAnswer

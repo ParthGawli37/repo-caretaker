@@ -12,6 +12,7 @@ from caretaker.scanners import BUILT, Finding, is_test
 
 CODE = {".py", ".java", ".js", ".ts", ".tsx", ".jsx", ".html", ".sql", ".sh"}
 LONGEST_FILE = 16_000  # characters; free services accept about 8,000 tokens a minute
+SHOW_A_TEST = 9_000  # with a longer file, there is no room for an example
 
 INSTRUCTIONS = """You review one source file and find real bugs and security holes.
 Report only problems you are certain of: wrong results, crashes on normal input, or ways to attack the
@@ -191,7 +192,7 @@ def code_fixes(folder: Path, name: str, findings: list[Finding], ai: AI, test_pa
     hints = [f"line {line}: {advice}" for line, advice in hits]
     shown = around(text, [line for line, _ in hits])
     question = f"File: {name}\n<file>\n{shown}\n</file>\nScanner results:\n" + ("\n".join(hints) or "none")
-    if example := existing_test(folder, name):
+    if len(question) < SHOW_A_TEST and (example := existing_test(folder, name)):
         question += f"\nAn existing test, to show how this project tests:\n<file>\n{example}\n</file>"
     fixes = []
     for problem in ai.ask(INSTRUCTIONS, question).get("problems") or []:

@@ -4,7 +4,7 @@ import httpx
 import pytest
 
 from caretaker import fixes, locks, prove, skuld, verdandi
-from caretaker.ai import AI, NoModel
+from caretaker.ai import AI, NoAnswer, NoModel
 from caretaker.scanners import Finding
 
 SAMPLE = Path(__file__).parent.parent / "sample"
@@ -134,6 +134,16 @@ def test_says_so_when_no_ai_service_answers(two_keys):
     broken = lambda _: httpx.Response(500)  # noqa: E731
     with pytest.raises(NoModel):
         AI(service({"api.groq.com": broken, "openrouter.ai": broken}, [])).ask("i", "q")
+
+
+def test_a_question_that_is_too_long_does_not_switch_a_service_off(two_keys):
+    replies = iter([httpx.Response(413), httpx.Response(400), says("{}")(None)])
+    broken = lambda _: httpx.Response(400)  # noqa: E731
+    ai = AI(service({"api.groq.com": lambda _: next(replies), "openrouter.ai": broken}, []))
+    for _ in range(2):
+        with pytest.raises(NoAnswer):
+            ai.ask("i", "q")
+    assert ai.ask("i", "q") == {}
 
 
 GOOD_TEST = "from prices import average_price\n\n\ndef test_empty():\n    assert average_price([]) == 0\n"

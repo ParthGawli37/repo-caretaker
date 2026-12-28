@@ -7,7 +7,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from caretaker import clean, fixes, locks, prove, report
-from caretaker.ai import AI, NoModel
+from caretaker.ai import AI, NoAnswer, NoModel
 from caretaker.fixes import Fix
 from caretaker.github import GitHub, clone, git, head
 from caretaker.scanners import Finding
@@ -55,6 +55,8 @@ def write(
     for name in unread[:MAX_FILES]:
         try:
             written += fixes.code_fixes(folder, name, findings, ai, test_path)
+        except NoAnswer:
+            pass  # the next files can still be answered
         except NoModel:
             return written, unread, False
         unread = unread[1:]
