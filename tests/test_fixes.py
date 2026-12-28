@@ -137,7 +137,7 @@ def test_says_so_when_no_ai_service_answers(two_keys):
 
 
 def test_a_question_that_is_too_long_does_not_switch_a_service_off(two_keys):
-    replies = iter([httpx.Response(413), httpx.Response(400), says("{}")(None)])
+    replies = iter([httpx.Response(413), httpx.Response(400), httpx.Response(400), says("{}")(None)])
     broken = lambda _: httpx.Response(400)  # noqa: E731
     ai = AI(service({"api.groq.com": lambda _: next(replies), "openrouter.ai": broken}, []))
     for _ in range(2):

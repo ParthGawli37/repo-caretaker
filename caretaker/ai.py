@@ -114,7 +114,14 @@ class AI:
                     ],
                     "response_format": {"type": "json_object"},
                 }
-                answer = self.request(service, "POST", "/chat/completions", json=body)
+                try:
+                    answer = self.request(service, "POST", "/chat/completions", json=body)
+                except httpx.HTTPStatusError as error:
+                    if error.response.status_code != 400:
+                        raise
+                    # Some models can't keep to pure JSON. Without that rule, the JSON is cut out below.
+                    del body["response_format"]
+                    answer = self.request(service, "POST", "/chat/completions", json=body)
                 text = answer["choices"][0]["message"]["content"] or ""
                 result = json.loads(text[text.index("{") : text.rindex("}") + 1])
                 self.used = f"{service['name']}, {body['model']}"
