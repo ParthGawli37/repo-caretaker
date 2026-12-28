@@ -128,6 +128,18 @@ export GROQ_API_KEY=...   # or LOCAL_AI_URL=http://127.0.0.1:11434/v1 for a mode
 uv run python -m caretaker.try_folder sample results
 ```
 
+## Practice
+
+The Norns practise on a real project with **Actions > Practice > Run workflow**. There are two kinds:
+
+- **planted:** harmless problems from `practice/<project>.toml` are put into a copy of the project. Each has a hidden
+  check, so it is known whether a fix really works. Skuld also gets good and bad fixes to judge. Each Norn gets a score.
+- **real:** the project as it is, with its own problems.
+
+What they make goes to the branches `norns-practice-planted` and `norns-practice-real` of that project. Each round
+replaces the one before. Nothing opens a pull request and nothing is merged. The score is in the folder `practice` of the
+private report repository. Unlike in the daily work, all three run in one job here.
+
 ## Work on it
 
 ```bash
@@ -138,6 +150,7 @@ uv run ruff check .
 
 | File | What it does |
 |---|---|
+| `caretaker/practice.py` | Lets the Norns practise and scores them |
 | `caretaker/urd.py` | Finds what changed and scans it |
 | `caretaker/verdandi.py` | Writes fixes, with `ai.py`, `fixes.py` and `locks.py` |
 | `caretaker/skuld.py` | Judges fixes, opens pull requests and merges, with `prove.py` |

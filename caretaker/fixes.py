@@ -1,5 +1,6 @@
 """Turns problems into small changes. Nothing here is trusted until caretaker.prove has checked it."""
 
+import difflib
 import re
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -7,7 +8,7 @@ from pathlib import Path
 import httpx
 
 from caretaker.ai import AI
-from caretaker.scanners import Finding, is_test
+from caretaker.scanners import BUILT, Finding, is_test
 
 CODE = {".py", ".java", ".js", ".ts", ".tsx", ".jsx", ".html", ".sql", ".sh"}
 LONGEST_FILE = 16_000  # characters; free services accept about 8,000 tokens a minute
@@ -144,8 +145,9 @@ def raise_version(file: str, text: str, name: str, old: str, new: str) -> str | 
     return None
 
 
-def reviewable(folder: Path, names: list[str]) -> list[str]:
+def reviewable(folder: Path, names: list[str], findings: list[Finding] | tuple = ()) -> list[str]:
     chosen = []
+    hit = {f.where.rsplit(":", 1)[0] for f in findings if f.kind == "code"}
     for name in names:
         path = inside(folder, name)
         if (
@@ -155,17 +157,41 @@ def reviewable(folder: Path, names: list[str]) -> list[str]:
             and not is_test(name)
             and "test" not in path.stem.lower()
         ):
-            if 0 < path.stat().st_size <= LONGEST_FILE:
+            # Of a long file, only the part around what a scanner found is read.
+            if 0 < path.stat().st_size <= LONGEST_FILE or name in hit:
                 chosen.append(name)
     return chosen
+
+
+def around(text: str, lines: list[int]) -> str:
+    """Return a file, or only its start and what is around some lines if it is too long for a free service."""
+    if len(text) <= LONGEST_FILE:
+        return text
+    every = text.splitlines()
+    near = max(10, 60 // max(1, len(lines)))
+    shown = set(range(40)) | {n for line in lines for n in range(line - near, line + near)}
+    parts, last = [], -1
+    for n in sorted(n for n in shown if 0 <= n < len(every)):
+        if n != last + 1:
+            parts.append("[lines left out here]")
+        parts.append(every[n])
+        last = n
+    return "\n".join(parts)[:LONGEST_FILE]
+
+
+def changed_lines(old: str, new: str) -> list[int]:
+    steps = difflib.SequenceMatcher(None, old.splitlines(), new.splitlines(), autojunk=False).get_opcodes()
+    return [step[3] for step in steps if step[0] != "equal"]
 
 
 def code_fixes(folder: Path, name: str, findings: list[Finding], ai: AI, test_path) -> list[Fix]:
     """Ask the model about one file. `test_path` names a new test file, or gives None if none fits."""
     text = (folder / name).read_text(errors="replace")
-    hints = [f"line {f.where.rsplit(':', 1)[1]}: {f.advice}" for f in findings if scanner_hit(f, name)]
-    question = f"File: {name}\n<file>\n{text}\n</file>\nScanner results:\n" + ("\n".join(hints) or "none")
-    if example := existing_test(folder):
+    hits = [(int(f.where.rsplit(":", 1)[1]), f.advice) for f in findings if scanner_hit(f, name)]
+    hints = [f"line {line}: {advice}" for line, advice in hits]
+    shown = around(text, [line for line, _ in hits])
+    question = f"File: {name}\n<file>\n{shown}\n</file>\nScanner results:\n" + ("\n".join(hints) or "none")
+    if example := existing_test(folder, name):
         question += f"\nAn existing test, to show how this project tests:\n<file>\n{example}\n</file>"
     fixes = []
     for problem in ai.ask(INSTRUCTIONS, question).get("problems") or []:
@@ -178,16 +204,18 @@ def code_fixes(folder: Path, name: str, findings: list[Finding], ai: AI, test_pa
 def second_try(folder: Path, fix: Fix, ai: AI) -> Fix | None:
     """Show the model why its fix failed and let it correct the change or the test."""
     [(name, new)] = fix.files.items()
+    old = (folder / name).read_text(errors="replace")
+    shown = around(new, changed_lines(old, new))
     question = (
         f"{fix.question}\n\nYou reported this problem before: {fix.title}. {fix.why}\n"
-        f"The file after your change:\n<file>\n{new}\n</file>\nYour test:\n<file>\n{fix.test[1]}\n</file>\n"
+        f"The file after your change:\n<file>\n{shown}\n</file>\nYour test:\n<file>\n{fix.test[1]}\n</file>\n"
         f"{fix.failure}\n\nAnswer again for this one problem only, with edits for the original "
         'file and a correct test. If it is not a real problem, answer {"problems": []}.'
     )
     problems = ai.ask(INSTRUCTIONS, question).get("problems")
     if not isinstance(problems, list) or not problems:
         return None
-    again = read_problem(problems[0], name, (folder / name).read_text(errors="replace"), fix.test[0])
+    again = read_problem(problems[0], name, old, fix.test[0])
     if again:
         again.found_by = f"AI review ({ai.used})"
     return again
@@ -197,13 +225,18 @@ def scanner_hit(finding: Finding, name: str) -> bool:
     return finding.kind == "code" and finding.where.rsplit(":", 1)[0] == name
 
 
-def existing_test(folder: Path) -> str | None:
+def existing_test(folder: Path, name: str) -> str | None:
+    """Return a short test in the same language, from the same part of the project if there is one."""
+    found = []
     for path in sorted(folder.rglob("*")):
         relative = path.relative_to(folder)
-        if ".git" in relative.parts or path.suffix not in CODE or not path.is_file():
+        if BUILT.intersection(relative.parts) or path.suffix != Path(name).suffix or not path.is_file():
             continue
-        if ("test" in path.stem.lower()) and path.stat().st_size < 4000:
-            return f"{relative}\n{path.read_text(errors='replace')}"
+        if "test" in path.stem.lower() and path.stem != "conftest" and 0 < path.stat().st_size < 4000:
+            found.append(relative)
+    near = [p for p in found if p.parts[0] == Path(name).parts[0]]
+    for chosen in (near or found)[:1]:
+        return f"{chosen}\n{(folder / chosen).read_text(errors='replace')}"
     return None
 
 

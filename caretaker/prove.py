@@ -11,7 +11,7 @@ import shutil
 import subprocess
 import tempfile
 import tomllib
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from caretaker.fixes import Fix, inside
@@ -34,6 +34,7 @@ class Tool:
     test: str
     build: str
     new_test: str | None  # where a new test goes; {n} is replaced to keep the name free
+    place: str = ""  # the folder it works in, such as "backend/", if that is not the project itself
 
 
 def has_tests(folder: Path, *patterns: str) -> bool:
@@ -94,6 +95,19 @@ def tool(folder: Path) -> Tool | None:
         tests = '"test"' in (folder / "package.json").read_text()
         return Tool("npm", install, "npm test" if tests else "", "npm run --if-present build", None)
     return None
+
+
+def tool_for(folder: Path, name: str) -> Tool | None:
+    """Return the tool for one file: some projects have their parts in folders, such as a backend."""
+    place = name.split("/")[0]
+    if (kit := tool(folder)) or place == name or not (kit := tool(folder / place)):
+        return kit
+    prepare, test, build = (
+        f"cd {shlex.quote(place)} && {command}" if command else ""
+        for command in (kit.prepare, kit.test, kit.build)
+    )
+    new_test = f"{place}/{kit.new_test}" if kit.new_test else None
+    return replace(kit, prepare=prepare, test=test, build=build, new_test=new_test, place=f"{place}/")
 
 
 def run(command: str, folder: Path, keep: int | None = 2000) -> tuple[bool, str]:
@@ -172,14 +186,14 @@ def attempt(
         return results + [False] * (len(commands) - len(results)), output
 
 
-def crashed(output: str, fix: Fix) -> bool:
+def crashed(output: str, fix: Fix, place: str = "") -> bool:
     """Say whether the changed code itself crashed. A test that only expects another answer proves less."""
     places = re.findall(r"(?m)^(\S+?):\d+: (\w+)", output)
-    return bool(places) and places[-1][0] in fix.files and places[-1][1] != "AssertionError"
+    return bool(places) and place + places[-1][0] in fix.files and places[-1][1] != "AssertionError"
 
 
 def prove(project: Path, fix: Fix) -> Proof:
-    kit = tool(project)
+    kit = tool_for(project, next(iter(fix.files), ""))
     if fix.kind == "private":
         return prove_private(project, fix, kit)
     if not kit:
@@ -193,7 +207,7 @@ def prove_code(project: Path, fix: Fix, kit: Tool) -> Proof:
     if not (fix.test and kit.test):
         return Proof(False, "there is no test that proves the problem")
     name, text = fix.test
-    one = f"{kit.test} {name}"
+    one = f"{kit.test} {shlex.quote(name.removeprefix(kit.place))}"
     (ready, old), failure = attempt(project, {name: text}, [kit.prepare, one])
     if not ready:
         return Proof(False, "the project could not be set up")
@@ -209,7 +223,7 @@ def prove_code(project: Path, fix: Fix, kit: Tool) -> Proof:
             True,
             "A new test fails on the old code and passes on the new code. All other tests pass too.",
             before,
-            crashed(failure, fix),
+            crashed(failure, fix, kit.place),
         )
     fix.failure = f"With your change the tests fail:\n{output}"
     return Proof(False, "the tests fail after the change")

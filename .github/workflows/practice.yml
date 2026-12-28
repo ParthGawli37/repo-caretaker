@@ -1,0 +1,48 @@
+name: Practice
+
+# The Norns practise on a project and get a score. What they make goes to a practice branch, never to main.
+# The score and the details are in the private report repository. This log shows only counts.
+on:
+  workflow_dispatch:
+    inputs:
+      project:
+        description: The project, which needs a file in practice/
+        default: forge
+        required: true
+      kind:
+        description: Its real problems, or planted ones with a known answer
+        type: choice
+        options: [planted, real]
+        required: true
+
+permissions:
+  contents: read
+
+# One round at a time, because they share the free AI limit.
+concurrency: practice
+
+jobs:
+  practice:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/scanners
+          key: scanners-${{ hashFiles('install-scanners.sh') }}
+      - run: ./install-scanners.sh
+      - run: sudo useradd --create-home sandbox
+      - name: Practise
+        env:
+          CARETAKER_TOKEN: ${{ secrets.CARETAKER_TOKEN }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
+          SANDBOX_USER: sandbox
+          PROJECT: ${{ inputs.project }}
+          KIND: ${{ inputs.kind }}
+        run: uv run --locked --no-dev python -u -m caretaker.practice "$PROJECT" "$KIND"

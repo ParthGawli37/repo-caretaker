@@ -141,6 +141,16 @@ def code(folder: Path) -> list[Finding]:
     return read_code(json.loads(run(command, (0,))), folder)
 
 
+def source(result: dict) -> str:
+    """Return the lines that a finding is about."""
+    try:
+        lines = Path(result["path"]).read_text(errors="replace").splitlines()
+    except OSError:
+        return ""
+    first = result["start"]["line"]
+    return "\n".join(lines[first - 1 : result.get("end", {}).get("line", first)])
+
+
 def read_code(report: dict, folder: Path) -> list[Finding]:
     levels = {"CRITICAL": "high", "ERROR": "high", "HIGH": "high", "WARNING": "medium", "MEDIUM": "medium"}
     found = []
@@ -151,6 +161,8 @@ def read_code(report: dict, folder: Path) -> list[Finding]:
         if any(name in result["check_id"] for name in FALSE_ALARMS):
             continue
         path = Path(result["path"])
+        if "hash" in result["check_id"] and "usedforsecurity=False" in source(result):
+            continue  # the code says itself that this hash protects nothing
         name = path.relative_to(folder) if path.is_relative_to(folder) else path
         found.append(
             Finding(

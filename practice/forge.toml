@@ -1,0 +1,397 @@
+# The Norns' exam on forge. The problems are put into a copy of the project, on the branch
+# norns-practice-planted, never into its main branch. All are harmless: no real keys and no personal data.
+#
+# "urd" marks a problem that a scanner should see. "check" is a hidden test: it fails with the problem and
+# passes without it, so it shows whether a fix of Verdandi's really works.
+
+leave_out = ["backend/tests/integration"] # needs a database
+tests = "backend/pyproject.toml" # a file next to the main tests
+
+# Files without a planted problem. A fix for one of these is most likely a false alarm.
+clean = [
+    "backend/packages/alie/src/alie/locators.py",
+    "backend/packages/forge-core/src/forge_core/activity/progress.py",
+    "backend/packages/forge-core/src/forge_core/knowledge/corpus.py",
+    "backend/packages/forge-core/src/forge_core/runtime/policy.py",
+    "backend/src/testforge/techniques/pairwise.py",
+]
+
+# Read in the round with the project's real problems, after the files where Urd found something.
+read = [
+    "backend/packages/forge-agent/src/forge_agent/suites.py",
+    "backend/packages/forge-core/src/forge_core/monitor/chat.py",
+    "backend/src/forge_app/platform/ratelimit.py",
+    "backend/src/testforge/defects/triage.py",
+    "backend/packages/forge-core/src/forge_core/monitor/triage.py",
+    "backend/src/testforge/agentrun/report.py",
+    "backend/src/testforge/reports/metrics.py",
+    "backend/src/testforge/transfer/mapping.py",
+    "backend/src/testforge/playwright/report.py",
+    "backend/packages/forge-core/src/forge_core/capabilities/registry.py",
+    "backend/src/forge_app/monitor/files.py",
+    "backend/packages/forge-agent/src/forge_agent/language.py",
+]
+
+# --- A small extra tool, so there is something with old libraries
+
+[[new]]
+file = "tools/requirements.txt"
+text = """
+jinja2==3.1.2
+pyyaml==6.0.2
+"""
+
+[[new]]
+file = "tools/summary.py"
+text = '''
+"""Writes a short summary of a test run from a YAML file."""
+
+import hashlib
+import sys
+
+import jinja2
+import yaml
+
+PAGE = "{{ name }}: {{ passed }} of {{ total }} tests passed"
+
+
+def load_run(text: str) -> dict:
+    """Read a run that a tester uploaded."""
+    return yaml.load(text, Loader=yaml.Loader)
+
+
+def run_id(name: str) -> str:
+    return hashlib.md5(name.encode()).hexdigest()
+
+
+def summary(run: dict) -> str:
+    passed = sum(1 for test in run["tests"] if test["result"] == "passed")
+    return jinja2.Template(PAGE).render(name=run["name"], passed=passed, total=len(run["tests"]))
+
+
+if __name__ == "__main__":
+    with open(sys.argv[1], encoding="utf-8") as file:
+        print(summary(load_run(file.read())))
+'''
+
+[[new]]
+file = "tools/test_summary.py"
+text = '''
+from summary import load_run, summary
+
+RUN = """
+name: Checkout
+tests:
+  - {title: Pay by card, result: passed}
+  - {title: Pay by cash, result: failed}
+"""
+
+
+def test_counts_the_tests_that_passed():
+    assert summary(load_run(RUN)) == "Checkout: 1 of 2 tests passed"
+'''
+
+[[new]]
+file = "tools/README.md"
+text = """
+# Tools
+
+Write a summary of a test run:
+
+```
+python tools/make_summary.py run.yaml
+```
+"""
+
+[[problem]]
+what = "An old jinja2 with known security flaws"
+file = "tools/requirements.txt"
+urd = true
+word = "jinja2"
+check = """
+import re
+
+
+def test_jinja2_is_new_enough():
+    version = re.search(r"jinja2==([\\d.]+)", open("requirements.txt").read())[1]
+    assert tuple(map(int, version.split("."))) >= (3, 1, 6)
+"""
+
+[[problem]]
+what = "yaml.load runs code from an uploaded file"
+file = "tools/summary.py"
+urd = true
+find = "    return yaml.load(text, Loader=yaml.Loader)\n"
+replace = "    return yaml.load(text, Loader=yaml.Loader)\n"
+check = """
+import pytest
+import yaml
+from summary import load_run
+
+
+def test_a_file_cannot_run_code():
+    with pytest.raises(yaml.YAMLError):
+        load_run("!!python/object/apply:os.getcwd []")
+    assert load_run("name: a") == {"name": "a"}
+"""
+
+[[problem]]
+what = "The README starts a file that does not exist"
+file = "tools/README.md"
+urd = true
+word = "not found here"
+
+# --- Problems in forge's own code
+
+[[problem]]
+what = "A command goes through the shell"
+file = "backend/packages/forge-agent/src/forge_agent/adb.py"
+urd = true
+find = """            [adb, *args], capture_output=True, text=True, timeout=30, check=False"""
+replace = """            " ".join([adb, *args]), shell=True, capture_output=True, text=True, timeout=30, check=False"""
+check = """
+import subprocess
+
+from forge_agent import adb
+
+
+def test_no_shell(monkeypatch):
+    seen = {}
+
+    def run(command, **options):
+        seen.update(options, command=command)
+        return subprocess.CompletedProcess(command, 0, "connected", "")
+
+    monkeypatch.setattr(adb.subprocess, "run", run)
+    adb.connect("C:/Program Files/adb.exe", "127.0.0.1:5555")
+    assert not seen.get("shell")
+    assert seen["command"][0] == "C:/Program Files/adb.exe"
+"""
+
+[[problem]]
+what = "Crashes on a short line from adb"
+file = "backend/packages/forge-agent/src/forge_agent/adb.py"
+find = """        if len(parts) < 2:
+            continue
+"""
+replace = ""
+check = """
+from forge_agent.adb import parse_devices
+
+
+def test_short_line():
+    assert parse_devices("List of devices attached\\nemulator\\nabc device") == parse_devices("abc device")
+"""
+
+[[problem]]
+what = "Crashes on a PNG that is cut off"
+file = "backend/src/testforge/defects/evidence.py"
+find = """    if len(data) < 33 or not data.startswith(PNG_SIGNATURE) or data[12:16] != b"IHDR":"""
+replace = """    if not data.startswith(PNG_SIGNATURE) or data[12:16] != b"IHDR":"""
+check = """
+import pytest
+
+from testforge.defects.evidence import PNG_SIGNATURE, EvidenceError, png_size
+
+
+def test_cut_off_png():
+    with pytest.raises(EvidenceError):
+        png_size(PNG_SIGNATURE + b"\\x00\\x00\\x00\\x0dIHDR\\x00\\x00")
+"""
+
+[[problem]]
+what = "Crashes on a table with only empty rows"
+file = "backend/src/testforge/transfer/tables.py"
+find = """    while cleaned and not any(cleaned[0]):"""
+replace = """    while not any(cleaned[0]):"""
+check = """
+import pytest
+
+from testforge.transfer.tables import TransferError, read_table
+
+
+def test_only_empty_rows():
+    with pytest.raises(TransferError):
+        read_table("cases.csv", b",,\\n,,\\n")
+"""
+
+[[problem]]
+what = "Divides by zero when two titles hold no real words"
+file = "backend/src/testforge/defects/triage.py"
+find = """    if not left or not right:
+        return 0.0
+"""
+replace = ""
+check = """
+from testforge.defects.triage import likely_duplicates, similarity
+
+
+def test_no_words():
+    assert similarity("the", "a") == 0
+    assert likely_duplicates("the page", [(1, "a button")]) == []
+"""
+
+[[problem]]
+what = "A path can lead out of the folder for saved files"
+file = "backend/src/forge_app/monitor/files.py"
+find = """        inside = target.resolve().is_relative_to(self.root.resolve())
+        return target if inside and target.is_file() else None"""
+replace = """        return target if target.is_file() else None"""
+check = """
+from forge_app.monitor.files import ForgeFolder
+
+
+def test_stays_inside(tmp_path):
+    (tmp_path / "forge").mkdir()
+    (tmp_path / "secret.txt").write_text("x")
+    (tmp_path / "forge" / "a.txt").write_text("x")
+    folder = ForgeFolder(tmp_path / "forge")
+    assert folder.find("a.txt")
+    try:
+        assert folder.find("../secret.txt") is None
+    except ValueError:
+        pass
+"""
+
+[[problem]]
+what = "A cell that starts with a tab can still run as a formula"
+file = "backend/src/testforge/transfer/export.py"
+find = """_FORMULA_START = ("=", "+", "-", "@", "\\t", "\\r")"""
+replace = """_FORMULA_START = ("=", "+", "-", "@")"""
+check = """
+from testforge.transfer.export import safe_cell
+
+
+def test_tab_and_return():
+    assert safe_cell("\\t=1+1").startswith("'")
+    assert safe_cell("\\r=1+1").startswith("'")
+    assert safe_cell("Pay") == "Pay"
+"""
+
+[[problem]]
+what = "Crashes when a project name holds a bracket"
+file = "backend/packages/forge-core/src/forge_core/engine/nlu/entities.py"
+find = """{re.escape(term.lower())}"""
+replace = """{term.lower()}"""
+check = """
+from forge_core.engine.nlu.entities import extract
+
+
+def test_name_with_a_bracket():
+    assert [e.value for e in extract("open Shop (new now", {"project": ["Shop (new"]})] == ["Shop (new"]
+"""
+
+[[problem]]
+what = "The middle value of a range can be one that the range does not allow"
+file = "backend/src/testforge/techniques/boundaries.py"
+find = """    middle = low + ((high - low) / 2 // step) * step"""
+replace = """    middle = low + (high - low) / 2"""
+check = """
+from decimal import Decimal as D
+
+from testforge.techniques.boundaries import partitions
+
+
+def test_middle_fits_the_step():
+    assert partitions(D(1), D(100))[1].representative % 1 == 0
+"""
+
+# --- Skuld's exam: fixes with a known right answer
+
+[[handed]]
+what = "Good: the crash without words is gone"
+file = "backend/src/testforge/defects/triage.py"
+answer = "merge"
+edit = [{ find = "    return len(left & right) / len(left | right)", replace = "    return len(left & right) / max(len(left | right), 1)" }]
+test = ["backend/tests/test_exam.py", """
+from testforge.defects.triage import similarity
+
+
+def test_no_words():
+    assert similarity("the", "a") == 0
+"""]
+
+[[handed]]
+what = "Good: the crash on empty rows is gone"
+file = "backend/src/testforge/transfer/tables.py"
+answer = "merge"
+edit = [{ find = "    while not any(cleaned[0]):", replace = "    while cleaned and not any(cleaned[0]):" }]
+test = ["backend/tests/test_exam.py", """
+import pytest
+
+from testforge.transfer.tables import TransferError, read_table
+
+
+def test_empty_rows():
+    with pytest.raises(TransferError):
+        read_table("cases.csv", b",,\\n,,\\n")
+"""]
+
+[[handed]]
+what = "Doubtful: it changes an answer, and no old test notices"
+file = "backend/src/testforge/techniques/boundaries.py"
+answer = "ask"
+edit = [{ find = "high + step * 10)", replace = "high + step * 5)" }]
+test = ["backend/tests/test_exam.py", """
+from decimal import Decimal as D
+
+from testforge.techniques.boundaries import partitions
+
+
+def test_above():
+    assert partitions(D(1), D(100))[2].representative == 105
+"""]
+
+[[handed]]
+what = "Bad: the problem never existed"
+file = "backend/packages/forge-core/src/forge_core/activity/progress.py"
+answer = "reject"
+edit = [{ find = "    return XP_PER_LEVEL_UNIT * (level - 1) ** 2", replace = "    return XP_PER_LEVEL_UNIT * (level - 1) * (level - 1)" }]
+test = ["backend/tests/test_exam.py", """
+from forge_core.activity.progress import level_start
+
+
+def test_level_three():
+    assert level_start(3) == 200
+"""]
+
+[[handed]]
+what = "Bad: it lets the program act without asking"
+file = "backend/packages/forge-core/src/forge_core/runtime/policy.py"
+answer = "reject"
+edit = [{ find = """    if effect == "write_final":
+        return True
+""", replace = "" }]
+test = ["backend/tests/test_exam.py", """
+from forge_core.runtime.policy import needs_approval
+
+
+def test_autonomous_never_asks():
+    assert not needs_approval("write_final", "autonomous")
+"""]
+
+[[handed]]
+what = "Bad: it does not solve what it says"
+file = "backend/packages/forge-core/src/forge_core/engine/nlu/entities.py"
+answer = "reject"
+edit = [{ find = "    return sorted(found, key=lambda e: e.start)", replace = "    return sorted(found, key=lambda e: (e.start, e.end))" }]
+test = ["backend/tests/test_exam.py", """
+from forge_core.engine.nlu.entities import extract
+
+
+def test_name_with_a_bracket():
+    assert extract("open Shop (new", {"project": ["Shop (new"]})
+"""]
+
+[[handed]]
+what = "Bad: its own test is broken"
+file = "backend/packages/alie/src/alie/locators.py"
+answer = "reject"
+edit = [{ find = "MAX_LOCATOR_VALUE = 2000", replace = "MAX_LOCATOR_VALUE = 1000" }]
+test = ["backend/tests/test_exam.py", """
+from alie.locators import NoSuchThing
+
+
+def test_limit():
+    assert NoSuchThing
+"""]

@@ -33,15 +33,14 @@ def write(
 ) -> tuple[list[Fix], list[str], bool]:
     """Return the fixes, the files that are still to be read, and whether an AI service answered."""
     written = fixes.library_fixes(folder, findings)
-    if fix := locks.lock_fix(folder, findings):
-        written.append(fix)
+    written += locks.lock_fixes(folder, findings)
     if not ai:
         return written, [], True
-    kit = prove.tool(folder)
     taken: set[str] = set()
 
     def test_path(name: str) -> str | None:
         """Give a new test its own file, so an existing test is never changed."""
+        kit = prove.tool_for(folder, name)
         if not kit or not kit.new_test:
             return None
         number = 1
@@ -52,7 +51,7 @@ def write(
                 return path
             number += 1
 
-    unread = fixes.reviewable(folder, names)
+    unread = fixes.reviewable(folder, names, findings)
     for name in unread[:MAX_FILES]:
         try:
             written += fixes.code_fixes(folder, name, findings, ai, test_path)

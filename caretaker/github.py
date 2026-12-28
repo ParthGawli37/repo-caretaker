@@ -43,6 +43,14 @@ def git(folder: Path, *arguments: str) -> str | None:
     return done.stdout if done.returncode == 0 else None
 
 
+def push(folder: Path, token: str, branch: str) -> None:
+    """Send a practice branch, and replace what it held before. No other branch can be named here."""
+    if not branch.startswith("norns-practice-"):
+        raise ValueError("only a practice branch may be replaced")
+    command = ["git", "-C", str(folder), "push", "--quiet", "--force", "origin", f"HEAD:refs/heads/{branch}"]
+    subprocess.run(command, env=with_token(token), capture_output=True, check=True, timeout=600)  # noqa: S603
+
+
 def head(folder: Path) -> str | None:
     commit = git(folder, "rev-parse", "HEAD")
     return commit.strip() if commit else None
