@@ -186,10 +186,16 @@ def attempt(
         return results + [False] * (len(commands) - len(results)), output
 
 
-def crashed(output: str, fix: Fix, place: str = "") -> bool:
-    """Say whether the changed code itself crashed. A test that only expects another answer proves less."""
-    places = re.findall(r"(?m)^(\S+?):\d+: (\w+)", output)
-    return bool(places) and place + places[-1][0] in fix.files and places[-1][1] != "AssertionError"
+def crashed(project: Path, output: str, fix: Fix, place: str = "") -> bool:
+    """Say whether the changed code itself crashed. A test that only expects another answer proves less.
+
+    An error that the code raises itself is no crash: it may refuse something on purpose.
+    """
+    places = re.findall(r"(?m)^(\S+?):(\d+): (\w+)", output)
+    if not places or place + places[-1][0] not in fix.files or places[-1][2] == "AssertionError":
+        return False
+    lines = (project / (place + places[-1][0])).read_text(errors="replace").splitlines()
+    return not lines[int(places[-1][1]) - 1].lstrip().startswith("raise")
 
 
 def prove(project: Path, fix: Fix) -> Proof:
@@ -223,7 +229,7 @@ def prove_code(project: Path, fix: Fix, kit: Tool) -> Proof:
             True,
             "A new test fails on the old code and passes on the new code. All other tests pass too.",
             before,
-            crashed(failure, fix, kit.place),
+            crashed(project, failure, fix, kit.place),
         )
     fix.failure = f"With your change the tests fail:\n{output}"
     return Proof(False, "the tests fail after the change")

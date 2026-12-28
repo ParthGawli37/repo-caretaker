@@ -7,7 +7,7 @@ import pytest
 
 from caretaker import practice, prove
 from caretaker.ai import AI
-from caretaker.fixes import Fix, around
+from caretaker.fixes import Fix, around, import_name
 from caretaker.scanners import Finding
 
 PRICES = "def average(prices):\n    if not prices:\n        return 0\n    return sum(prices) / len(prices)\n"
@@ -50,6 +50,20 @@ def test_proves_a_fix_in_a_folder_of_the_project(project):
     proof = prove.prove(project, fix)
     assert proof.good and proof.full and proof.crash
     assert prove.tool_for(project, "backend/prices.py").new_test == "backend/tests/test_caretaker_{n}.py"
+
+
+def test_an_error_the_code_raises_itself_is_no_crash(project):
+    file = "backend/prices.py"
+    (project / file).write_text("def average(prices):\n    raise ValueError\n    return 1 / 0\n")
+    fix = Fix("x", "x", "code", {file: ""})
+    assert not prove.crashed(project, "prices.py:2: ValueError", fix, "backend/")
+    assert prove.crashed(project, "prices.py:3: ZeroDivisionError", fix, "backend/")
+
+
+def test_tells_the_model_how_a_test_imports_the_file():
+    assert import_name("packages/forge-agent/src/forge_agent/adb.py") == "forge_agent.adb"
+    assert import_name("src/shop/__init__.py") == "shop"
+    assert import_name("prices.py") == "prices"
 
 
 def test_a_long_file_is_shown_around_what_was_found():

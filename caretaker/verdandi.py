@@ -54,7 +54,9 @@ def write(
     unread = fixes.reviewable(folder, names, findings)
     for name in unread[:MAX_FILES]:
         try:
-            written += fixes.code_fixes(folder, name, findings, ai, test_path)
+            kit = prove.tool_for(folder, name)
+            place = kit.place if kit else ""
+            written += fixes.code_fixes(folder, name, findings, ai, test_path, place)
         except NoAnswer:
             pass  # the next files can still be answered
         except NoModel:

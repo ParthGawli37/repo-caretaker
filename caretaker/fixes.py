@@ -185,7 +185,19 @@ def changed_lines(old: str, new: str) -> list[int]:
     return [step[3] for step in steps if step[0] != "equal"]
 
 
-def code_fixes(folder: Path, name: str, findings: list[Finding], ai: AI, test_path) -> list[Fix]:
+def import_name(name: str) -> str:
+    """Return how a test imports a Python file: the folders above "src" are not part of its name."""
+    parts = list(Path(name).with_suffix("").parts)
+    if "src" in parts:
+        parts = parts[len(parts) - parts[::-1].index("src") :]
+    if parts[-1:] == ["__init__"]:
+        parts.pop()
+    return ".".join(parts)
+
+
+def code_fixes(
+    folder: Path, name: str, findings: list[Finding], ai: AI, test_path, place: str = ""
+) -> list[Fix]:
     """Ask the model about one file. `test_path` names a new test file, or gives None if none fits."""
     text = (folder / name).read_text(errors="replace")
     hits = [(int(f.where.rsplit(":", 1)[1]), f.advice) for f in findings if scanner_hit(f, name)]
@@ -194,6 +206,11 @@ def code_fixes(folder: Path, name: str, findings: list[Finding], ai: AI, test_pa
     question = f"File: {name}\n<file>\n{shown}\n</file>\nScanner results:\n" + ("\n".join(hints) or "none")
     if len(question) < SHOW_A_TEST and (example := existing_test(folder, name)):
         question += f"\nAn existing test, to show how this project tests:\n<file>\n{example}\n</file>"
+    if name.endswith(".py"):
+        module = import_name(name.removeprefix(place))
+        question += (
+            f"\nTests run in the folder {place or 'of the project'}. They import this file as {module}"
+        )
     fixes = []
     for problem in ai.ask(INSTRUCTIONS, question).get("problems") or []:
         if fix := read_problem(problem, name, text, test_path(name)):

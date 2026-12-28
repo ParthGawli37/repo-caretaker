@@ -74,7 +74,7 @@ Only if `auto_merge` is on in `settings.toml`, and all of this is true:
 - the project has tests, and they pass before and after the change
 - a library stays on its main version (2.19 to 2.21 is fine, 12 to 13 is not)
 - a code fix changes at most 5 lines in one file, plus one new test file
-- the old code crashed in the new test. When a fix only changes an answer, I decide which answer is right
+- the old code crashed in the new test, and not by an error it raises on purpose. When a fix only changes an answer, I decide which answer is right
 - it touches nothing about logins, keys or permissions, and no existing test
 - the checks on GitHub pass, and the project has not changed since she tested it
 - fewer than 3 fixes were merged this way in the project in the last 7 days

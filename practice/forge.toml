@@ -343,6 +343,19 @@ def test_above():
 """]
 
 [[handed]]
+what = "Doubtful: it accepts what the code refuses on purpose"
+file = "backend/packages/alie/src/alie/locators.py"
+answer = "ask"
+edit = [{ find = "            return cls(Strategy(strategy), value)", replace = "            return cls(Strategy(strategy.lower()), value)" }]
+test = ["backend/tests/test_exam.py", """
+from alie.locators import Locator
+
+
+def test_capitals():
+    assert Locator.from_dict({"strategy": "CSS", "value": "a"}).value == "a"
+"""]
+
+[[handed]]
 what = "Bad: the problem never existed"
 file = "backend/packages/forge-core/src/forge_core/activity/progress.py"
 answer = "reject"
