@@ -146,6 +146,13 @@ def test_a_question_that_is_too_long_does_not_switch_a_service_off(two_keys):
     assert ai.ask("i", "q") == {}
 
 
+def test_a_file_waits_when_the_best_service_is_full_and_the_next_gives_no_answer(two_keys, tmp_path):
+    (tmp_path / "a.py").write_text("x = 1\n")
+    answers = {"api.groq.com": lambda _: httpx.Response(429), "openrouter.ai": says("sorry")}
+    written, unread, answered = verdandi.write(tmp_path, [], ["a.py"], AI(service(answers, [])))
+    assert (written, unread, answered) == ([], ["a.py"], False)
+
+
 GOOD_TEST = "from prices import average_price\n\n\ndef test_empty():\n    assert average_price([]) == 0\n"
 EDIT = {
     "find": "return sum(prices) / len(prices)",

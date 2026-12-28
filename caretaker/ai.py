@@ -30,8 +30,9 @@ SERVICES = [
 ]
 
 # In tokens, thinking included. A model can think in circles, and Groq counts this in its limit per minute.
-LONGEST_ANSWER = 4000
+LONGEST_ANSWER = 8000
 SHORTEST_ANSWER = 1500
+GROQ_ANSWER = 4000
 MINUTE = 7800  # Groq's free limit is 8,000 a minute
 LETTERS = 3.3  # in one token of code, about
 LONGEST_WAIT = 65  # seconds
@@ -39,12 +40,23 @@ MOST_WAITS = 3
 ABOUT_THE_QUESTION = {400, 413, 422}  # too long, or the answer was not good JSON
 
 
+def longest_answer(service: dict, asked: int) -> int:
+    if service["name"] != "Groq":
+        return LONGEST_ANSWER
+    # Groq counts the longest allowed answer too, and refuses a question that goes over its minute.
+    return max(SHORTEST_ANSWER, min(GROQ_ANSWER, MINUTE - asked))
+
+
 class NoModel(Exception):
     """No AI service could answer."""
 
 
 class NoAnswer(NoModel):
-    """The services work, but none could answer this question."""
+    """No service could answer this question, but there are services left for the next one."""
+
+    def __init__(self, later: bool):
+        super().__init__()
+        self.later = later  # a service was full or down, so it is worth asking again another day
 
 
 class Gone(Exception):
@@ -54,7 +66,7 @@ class Gone(Exception):
 class AI:
     def __init__(self, transport: httpx.BaseTransport | None = None):
         # A model on this computer can need many minutes for one answer.
-        self.client = httpx.Client(timeout=3600 if "LOCAL_AI_URL" in os.environ else 120, transport=transport)
+        self.client = httpx.Client(timeout=3600 if "LOCAL_AI_URL" in os.environ else 240, transport=transport)
         self.used: str | None = None
         # Each model has its own free limit, so a service is asked again with its next model.
         self.services = [
@@ -88,16 +100,14 @@ class AI:
 
     def ask(self, instructions: str, question: str) -> dict:
         """Return the model's answer, which must be one JSON object."""
-        # Groq counts the longest allowed answer too, and refuses a question that goes over its minute.
         asked = int((len(instructions) + len(question)) / LETTERS)
-        longest = max(SHORTEST_ANSWER, min(LONGEST_ANSWER, MINUTE - asked))
         busy = False
         for service in list(self.services):
             try:
                 body = {
                     "model": self.model(service),
                     "temperature": 0,
-                    "max_tokens": longest,
+                    "max_tokens": longest_answer(service, asked),
                     "messages": [
                         {"role": "system", "content": instructions},
                         {"role": "user", "content": question},
@@ -122,5 +132,6 @@ class AI:
                 if lasting or service["failed"] > 1:
                     self.services.remove(service)  # don't ask it again in this run
             except (ValueError, KeyError, IndexError, TypeError):
+                print(f"{service['name']}: not a complete answer")
                 continue  # an answer that can't be read: the next service gets the question
-        raise NoModel if busy or not self.services else NoAnswer
+        raise NoAnswer(busy) if self.services else NoModel

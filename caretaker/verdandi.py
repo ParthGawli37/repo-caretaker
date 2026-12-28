@@ -51,18 +51,19 @@ def write(
                 return path
             number += 1
 
-    unread = fixes.reviewable(folder, names, findings)
+    unread, later = fixes.reviewable(folder, names, findings), []
     for name in unread[:MAX_FILES]:
         try:
             kit = prove.tool_for(folder, name)
             place = kit.place if kit else ""
             written += fixes.code_fixes(folder, name, findings, ai, test_path, place)
-        except NoAnswer:
-            pass  # the next files can still be answered
+        except NoAnswer as error:
+            if error.later:
+                later.append(name)
         except NoModel:
-            return written, unread, False
+            return written, later + unread, False
         unread = unread[1:]
-    return written, unread, True
+    return written, later + unread, not later
 
 
 def again(folder: Path, fix: Fix, ai: AI | None) -> Fix | None:
