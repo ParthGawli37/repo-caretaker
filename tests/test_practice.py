@@ -15,7 +15,7 @@ GUARD = "    if not prices:\n        return 0\n"
 TEST = "from prices import average\n\n\ndef test_average():\n    assert average([1, 3]) == 2\n"
 CHECK = "from prices import average\n\n\ndef test_none():\n    assert average([]) == 0\n"
 EXAM = {
-    "leave_out": ["backend/tests/database"],
+    "leave_out": ["backend/tests/database/test_*.py"],
     "tests": "backend/requirements.txt",
     "clean": [],
     "read": [],

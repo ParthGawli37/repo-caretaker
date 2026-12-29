@@ -4,7 +4,7 @@
 # "urd" marks a problem that a scanner should see. "check" is a hidden test: it fails with the problem and
 # passes without it, so it shows whether a fix of Verdandi's really works.
 
-leave_out = ["backend/tests/integration"] # needs a database
+leave_out = ["backend/tests/integration/test_*.py"] # needs a database
 tests = "backend/pyproject.toml" # a file next to the main tests
 
 # Files without a planted problem. A fix for one of these is most likely a false alarm.

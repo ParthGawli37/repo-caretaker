@@ -55,6 +55,18 @@ def plant(folder: Path, exam: dict) -> None:
             (folder / problem["file"]).write_text(change(folder, problem["file"], [problem]))
 
 
+def leave_out(folder: Path, exam: dict) -> None:
+    for pattern in exam["leave_out"]:
+        for path in list(folder.glob(pattern)):
+            path.unlink()
+
+
+def healthy(folder: Path, exam: dict) -> bool:
+    """Say whether the tests pass before anything is fixed. If not, every fix would look bad."""
+    kit = prove.tool_for(folder, exam["tests"])
+    return all(prove.attempt(folder, {}, [kit.prepare, kit.test])[0])
+
+
 def spotted(folder: Path, problem: dict, findings: list[Finding]) -> bool:
     """Say whether Urd found a planted problem: by its words, or by its place in the file."""
     text = (folder / problem["file"]).read_text()
@@ -207,8 +219,10 @@ def main(project: str, kind: str) -> int:
 
         # Tests that need a database can't run here, and would make every fix look bad.
         shutil.copytree(real, folder, symlinks=True, ignore=shutil.ignore_patterns(".git"))
-        for name in exam["leave_out"]:
-            shutil.rmtree(folder / name)
+        leave_out(folder, exam)
+        if not healthy(folder, exam):
+            print("The tests already fail without a fix, so this round would prove nothing")
+            return 1
         names = reading(folder, exam, planted, findings)
         # Libraries that nothing planted is about are left to the normal work.
         written, unread, _ = verdandi.write(folder, findings, names, ai if ai.services else None)
@@ -242,10 +256,8 @@ def together(real: Path, exam: dict, count: int) -> str:
     with tempfile.TemporaryDirectory() as temporary:
         folder = Path(temporary) / "project"
         shutil.copytree(real, folder, symlinks=True, ignore=shutil.ignore_patterns(".git"))
-        for name in exam["leave_out"]:
-            shutil.rmtree(folder / name)
-        kit = prove.tool_for(folder, exam["tests"])
-        good = all(prove.attempt(folder, {}, [kit.prepare, kit.test])[0])
+        leave_out(folder, exam)
+        good = healthy(folder, exam)
     return f"{count} fixes, and the tests {'pass' if good else 'fail'} with all of them."
 
 
